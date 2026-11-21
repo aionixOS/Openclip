@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { Suspense } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 
 export const metadata: Metadata = {
@@ -16,7 +17,10 @@ export default function RootLayout({
     <html lang="en" className="dark" suppressHydrationWarning>
       <body>
         <div className="relative flex min-h-screen flex-col bg-black">
-          <Navbar />
+          {/* Navbar reads useSearchParams; without a Suspense boundary every page fails to prerender */}
+          <Suspense fallback={<div className="h-[73px]" />}>
+            <Navbar />
+          </Suspense>
           <main className="flex-1">
             {children}
           </main>

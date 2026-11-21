@@ -4,6 +4,7 @@ export interface Project {
     title: string;
     status:
         | 'pending'
+        | 'queued'
         | 'downloading'
         | 'transcribing'
         | 'analyzing'

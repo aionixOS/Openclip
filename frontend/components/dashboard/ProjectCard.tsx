@@ -19,6 +19,7 @@ type StatusConfig = {
 
 const statusConfig: Record<Project['status'], StatusConfig> = {
     pending: { label: "Pending", icon: Clock, className: "bg-gray-500/10 text-gray-400 border-gray-500/20" },
+    queued: { label: "Queued", icon: Clock, className: "bg-gray-500/10 text-gray-300 border-gray-500/20" },
     downloading: { label: "Downloading", icon: DownloadCloud, className: "bg-blue-500/10 text-blue-400 border-blue-500/20" },
     transcribing: { label: "Transcribing", icon: Loader2, className: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20" },
     analyzing: { label: "Analyzing", icon: Loader2, className: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20" },
