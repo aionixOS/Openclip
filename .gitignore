@@ -65,3 +65,17 @@ backend/bin/
 backend/ytdlp_error.txt
 frontend/*-error*.txt
 frontend/*-errors.txt
+
+# YouTube OAuth client + per-channel tokens
+secrets/
+
+# local media, backups and dev copies (contain databases and clips)
+/library/
+/backups/
+/dev/
+/logs/
+
+# local emoji pack and generated reaction art (reactions manifest is tracked)
+/assets/emoji/
+/assets/reactions/*
+!/assets/reactions/manifest.json
