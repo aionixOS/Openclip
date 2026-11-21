@@ -446,6 +446,19 @@ async def _burn_ass_to_video(input_path: str, ass_path: str, output_path: str) -
             f"Caption burn failed: {stderr_output}"
         )
 
+def write_ass(full_transcript: List[Dict[str, Any]], clip_start: float, clip_end: float, style_key: str, ass_path: str) -> bool:
+    """Write the clip's caption ASS file (times relative to clip start). False when there's nothing to caption."""
+    style = CAPTION_STYLES.get(style_key, CAPTION_STYLES['classic_white'])
+    clip_segments = _extract_clip_segments(full_transcript, clip_start, clip_end)
+    if not clip_segments:
+        return False
+    groups = _build_caption_groups(clip_segments, int(style['max_chars_per_line']))
+    if style['animation'] in ['word_by_word', 'highlight', 'one_word']:
+        groups = _add_word_timing(groups)
+    _write_ass_file(ass_path, groups, style)
+    return True
+
+
 async def burn_captions(video_path: str, full_transcript: List[Dict[str, Any]], clip_start: float, clip_end: float, style_key: str) -> str:
     style = CAPTION_STYLES.get(style_key, CAPTION_STYLES['classic_white'])
 
