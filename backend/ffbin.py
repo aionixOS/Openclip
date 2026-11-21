@@ -14,6 +14,10 @@ _WINGET_BIN = os.path.expandvars(
 
 
 def _find(name: str) -> str:
+    # Homebrew's keg-only ffmpeg-full has libass + drawtext (captions, hooks); plain ffmpeg may not.
+    full = os.path.join("/opt/homebrew/opt/ffmpeg-full/bin", name)
+    if os.path.isfile(full):
+        return full
     found = shutil.which(name)
     if found:
         return found

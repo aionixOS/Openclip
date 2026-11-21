@@ -7,6 +7,8 @@ Priority order:
 4) Local Whisper fallback
 """
 
+import ffbin  # type: ignore
+import shutil
 import asyncio
 import glob
 import json
@@ -377,7 +379,92 @@ def _parse_json3(json_path: str) -> list[dict]:
 # Strategy 2: Local Whisper transcription
 # ---------------------------------------------------------------------------
 
-async def _get_whisper_transcript(
+# ---------------------------------------------------------------------------
+# whisper.cpp (Metal) — large-v3-turbo, shared with Creative Studio's model folder
+# ---------------------------------------------------------------------------
+
+WHISPER_CLI = os.getenv("WHISPER_CLI") or shutil.which("whisper-cli") or "/opt/homebrew/bin/whisper-cli"
+WHISPER_CPP_MODEL = os.path.expanduser(os.getenv("WHISPER_CPP_MODEL", "~/CreativeStudio/engine/.whisper/ggml-large-v3-turbo.bin"))
+WHISPER_CPP_MODEL_BYTES = {"ggml-large-v3-turbo.bin": 1624555275}  # a partial download is refused, not used
+TRANSCRIBER = os.getenv("TRANSCRIBER", "cpp")
+CPP_TIMEOUT_MIN, CPP_TIMEOUT_PER_AUDIO_S = 600.0, 1.0  # ponytail: 1x realtime ceiling; turbo runs ~8x  # "cpp" = whisper.cpp first, openai-whisper as fallback
+
+
+class CppUnavailable(RuntimeError):
+    pass
+
+
+def cpp_segments(doc: dict) -> list[dict]:
+    """
+    whisper.cpp -oj JSON -> our segments [{start, end, text}] in seconds.
+    Offsets are integer milliseconds. Keeps time monotonic and drops empty lines and the
+    back-to-back repeats whisper produces when it loops on music or silence.
+    """
+    out: list[dict] = []
+    for seg in doc.get("transcription") or []:
+        text = (seg.get("text") or "").strip()
+        off = seg.get("offsets") or {}
+        if not text or "from" not in off or "to" not in off:
+            continue
+        start = max(off["from"] / 1000.0, out[-1]["start"] if out else 0.0)
+        end = max(off["to"] / 1000.0, start)
+        if out and text == out[-1]["text"]:
+            out[-1]["end"] = end  # a repeat loop: extend instead of duplicating
+            continue
+        out.append({"start": round(start, 3), "end": round(end, 3), "text": text})
+    return out
+
+
+def _cpp_transcribe(video_path: str) -> list[dict]:
+    """Run whisper-cli on a 16 kHz mono WAV of the video. Raises CppUnavailable/RuntimeError so the caller can fall back."""
+    import json as _json
+    import tempfile
+    if not os.path.isfile(WHISPER_CLI) or not os.access(WHISPER_CLI, os.X_OK):
+        raise CppUnavailable(f"whisper-cli not found at {WHISPER_CLI}")
+    want = WHISPER_CPP_MODEL_BYTES.get(os.path.basename(WHISPER_CPP_MODEL))
+    if not os.path.isfile(WHISPER_CPP_MODEL) or (want and os.path.getsize(WHISPER_CPP_MODEL) != want):
+        raise CppUnavailable(f"whisper.cpp model missing or incomplete: {WHISPER_CPP_MODEL}")
+    with tempfile.TemporaryDirectory(prefix="openclip-wcpp-") as tmp:
+        wav = os.path.join(tmp, "audio.wav")
+        r = subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-i", video_path, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                            "-c:a", "pcm_s16le", wav], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(wav):
+            raise RuntimeError(f"ffmpeg could not extract audio: {r.stderr[-300:]}")
+        seconds = (os.path.getsize(wav) - 44) / 32000
+        base = os.path.join(tmp, "out")
+        # -mc 0: no carried-over text context, the standard guard against repetition loops on long streams
+        cmd = [WHISPER_CLI, "-m", WHISPER_CPP_MODEL, "-f", wav, "-l", os.getenv("WHISPER_LANG", "auto"), "-oj", "-of", base,
+               "-np", "-mc", "0", "-t", str(min(8, os.cpu_count() or 4))]
+        limit = max(CPP_TIMEOUT_MIN, seconds * CPP_TIMEOUT_PER_AUDIO_S)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"whisper.cpp timed out after {limit:.0f}s")
+        if r.returncode != 0:
+            raise RuntimeError(f"whisper.cpp exited {r.returncode}: {r.stderr[-300:]}")
+        try:
+            doc = _json.load(open(base + ".json", encoding="utf-8", errors="replace"))
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"whisper.cpp output unreadable: {e}")
+    segments = cpp_segments(doc)
+    if not segments and seconds > 30:
+        raise RuntimeError("whisper.cpp returned no speech")
+    return segments
+
+
+async def _get_whisper_transcript(video_path: str) -> list[dict]:
+    """Local transcription: whisper.cpp large-v3-turbo on Metal when enabled, openai-whisper otherwise or on any failure."""
+    if TRANSCRIBER == "cpp":
+        try:
+            segs = await asyncio.to_thread(_cpp_transcribe, video_path)
+            logger.info("whisper.cpp produced %d segments", len(segs))
+            return segs
+        except Exception as e:
+            logger.warning("whisper.cpp failed (%s); falling back to openai-whisper", e)
+    return await _get_openai_whisper_transcript(video_path)
+
+
+async def _get_openai_whisper_transcript(
     video_path: str,
 ) -> list[dict]:
     """

@@ -41,6 +41,9 @@ fi
 # ==========================================
 # Check dependencies
 # ==========================================
+# Caption burn-in needs libass; Homebrew's ffmpeg-full has it (keg-only, so not on PATH)
+[ -d /opt/homebrew/opt/ffmpeg-full/bin ] && export PATH="/opt/homebrew/opt/ffmpeg-full/bin:$PATH"
+
 if ! command -v yt-dlp &> /dev/null; then
     echo -e "${YELLOW}Warning:${NC} yt-dlp not found. Video downloads will fail."
     echo "  Install: pip install yt-dlp"
