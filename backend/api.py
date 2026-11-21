@@ -39,7 +39,8 @@ from fastapi import (  # type: ignore
     HTTPException,
     BackgroundTasks,
 )
-from fastapi.responses import RedirectResponse  # type: ignore
+from fastapi import Request  # type: ignore
+from fastapi.responses import JSONResponse, RedirectResponse  # type: ignore
 from fastapi.staticfiles import StaticFiles  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from pydantic import BaseModel  # type: ignore
@@ -81,7 +82,7 @@ import logging
 security.setup_logging()  # INFO, secrets redacted from every message and from uvicorn's access/error logs
 logger = logging.getLogger(__name__)
 # these libraries are chatty even at INFO; google*/oauthlib are also dropped below WARNING by security.RedactTokens
-for _noisy in ("aiosqlite", "httpcore", "httpx", "multipart", "requests_oauthlib", "oauthlib", "google_auth_oauthlib",
+for _noisy in ("aiosqlite", "httpcore", "httpx", "httpx2", "multipart", "requests_oauthlib", "oauthlib", "google_auth_oauthlib",
                "googleapiclient", "google.auth", "urllib3"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
 
@@ -469,16 +470,25 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Login: the ui token becomes an HttpOnly cookie (open.sh / oc_token.py show-login-url print the link)
+# Login: a one-time nonce becomes a server-side session behind an HttpOnly cookie (open.sh / oc_token.py show-login-url mint it)
 # ---------------------------------------------------------------------------
 
 @app.get("/auth/login")
 async def auth_login(t: str = ""):
-    ui_token = security.read_tokens().get("ui", "")
-    if not t or not ui_token or security.match_token(t, {"ui": ui_token}) != "ui":
-        raise HTTPException(status_code=401, detail="Invalid login token")
+    sid = security.redeem_nonce(t) if t else None  # a one-time nonce from open.sh; the ui token itself is never accepted here
+    if not sid:
+        raise HTTPException(status_code=401, detail="Invalid or expired login link")
     resp = RedirectResponse(security.UI_URL, status_code=303)
-    resp.set_cookie(security.COOKIE, ui_token, httponly=True, samesite="strict", path="/", max_age=30 * 86400)
+    resp.set_cookie(security.COOKIE, sid, httponly=True, samesite="strict", path="/", max_age=security.SESSION_TTL)
+    return resp
+
+
+@app.post("/auth/logout")
+async def auth_logout(request: Request):
+    if sid := request.cookies.get(security.COOKIE):
+        security.end_session(sid)
+    resp = JSONResponse({"success": True})
+    resp.delete_cookie(security.COOKIE, path="/")
     return resp
 
 

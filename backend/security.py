@@ -2,13 +2,16 @@
 security.py — who may call what.
 
 Principals and how they authenticate:
-    ui               HttpOnly cookie ``oc_session`` (SameSite=Strict) whose value is the ui token; set by GET /auth/login?t=<token>.
+    ui               HttpOnly cookie ``oc_session`` (SameSite=Strict) holding a random session id. Only its sha256 is stored
+                     (sessions.json, 0600, 30 days). GET /auth/login?t=<nonce> trades a one-time nonce (5 minutes, minted by
+                     ``oc_token.py show-login-url`` / open.sh, stored hashed) for a session. POST /auth/logout ends it.
     creative-studio  ``Authorization: Bearer <token>``
     mcp              ``Authorization: Bearer <token>``
+    (any principal's token works as a Bearer token, including ui's, for scripts; the ui token is never put in a URL or cookie)
     (the OAuth callback is public; Google's ``state`` protects it)
 
 Tokens are random, one file per principal in <secrets>/api/<principal>.token, created on first start and read on every
-request, so ``oc_token.py rotate`` takes effect without a restart.
+request, so ``oc_token.py rotate`` takes effect without a restart. Rotating the ui token also ends every session.
 
 Authorisation is one default-deny table, POLICY: (method, route path template) -> allowed principals. GuardMiddleware
 matches every request against app.routes itself, so mounts, WebSockets, plain Starlette routes and unmatched paths are
@@ -18,13 +21,17 @@ dependency only asserts that the guard ran.
 Cookie-authenticated requests other than GET/HEAD/OPTIONS also need an allowed Origin and ``X-OpenClip-CSRF: 1``, which
 forces a CORS preflight. Host must be 127.0.0.1 or localhost (DNS rebinding).
 """
+import fcntl
+import hashlib
 import hmac
+import json
 import logging
 import os
 import re
 import secrets
-from typing import Optional
-from urllib.parse import urlsplit
+import tempfile
+import time
+from typing import Callable, Optional
 
 from fastapi import HTTPException  # type: ignore
 from starlette.requests import HTTPConnection  # type: ignore
@@ -51,23 +58,45 @@ def token_file(principal: str) -> str:
     return os.path.join(TOKEN_DIR, f"{principal}.token")
 
 
-def write_token(principal: str) -> str:
-    """Replace a principal's token with a fresh random one (atomic, 0600 in a 0700 directory)."""
-    os.makedirs(TOKEN_DIR, mode=0o700, exist_ok=True)
+def _private_dirs() -> None:
+    for d in (SECRETS_DIR, TOKEN_DIR):  # a missing secrets/ is created 0700 too
+        os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(TOKEN_DIR, 0o700)
+
+
+def _write_private(path: str, text: str, replace: bool = True) -> bool:
+    """Write a 0600 file via a unique temp name in the same directory. replace=False is create-only: False if it already exists."""
+    _private_dirs()
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=os.path.basename(path) + ".")  # mkstemp creates 0600
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        if replace:
+            os.replace(tmp, path)
+            return True
+        try:
+            os.link(tmp, path)  # fails if the file exists: the loser reads the winner's file
+            return True
+        except FileExistsError:
+            return False
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def write_token(principal: str) -> str:
+    """Replace a principal's token with a fresh random one. Rotating ui also ends every session and login nonce."""
     token = secrets.token_urlsafe(32)
-    path = token_file(principal)
-    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(token)
-    os.replace(path + ".tmp", path)
+    _write_private(token_file(principal), token)
+    if principal == "ui":
+        _update(lambda d: [v.clear() for v in d.values()])
     return token
 
 
 def ensure_tokens() -> None:
     for p in PRINCIPALS:
         if not os.path.exists(token_file(p)):
-            write_token(p)
+            _write_private(token_file(p), secrets.token_urlsafe(32), replace=False)
 
 
 def read_tokens() -> dict[str, str]:
@@ -80,6 +109,68 @@ def read_tokens() -> dict[str, str]:
         except OSError:
             pass
     return out
+
+
+# ---------------------------------------------------------------------------
+# Sessions and login nonces: only sha256 hashes are stored, in sessions.json (0600), shared with oc_token.py via a file lock
+# ---------------------------------------------------------------------------
+
+SESSIONS_FILE = os.path.join(TOKEN_DIR, "sessions.json")
+SESSION_TTL = 30 * 86400
+NONCE_TTL = 300
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _load() -> dict:
+    try:
+        with open(SESSIONS_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    return {k: data.get(k, {}) for k in ("sessions", "nonces")}
+
+
+def _update(fn: Callable[[dict], object]):
+    """Read-modify-write sessions.json under an exclusive lock; expired entries are dropped first. Returns fn's result."""
+    _private_dirs()
+    with open(os.path.join(TOKEN_DIR, "sessions.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data, now = _load(), time.time()
+        for kind in data.values():
+            for h in [h for h, exp in kind.items() if exp <= now]:
+                del kind[h]
+        result = fn(data)
+        _write_private(SESSIONS_FILE, json.dumps(data))
+        return result
+
+
+def mint_nonce() -> str:
+    """A one-time login credential, valid NONCE_TTL seconds (what the login link carries)."""
+    nonce = secrets.token_urlsafe(32)
+    _update(lambda d: d["nonces"].__setitem__(_hash(nonce), time.time() + NONCE_TTL))
+    return nonce
+
+
+def redeem_nonce(nonce: str) -> Optional[str]:
+    """Burn an unexpired nonce and return a new session id, else None."""
+    def go(d):
+        if d["nonces"].pop(_hash(nonce), None) is None:
+            return None
+        sid = secrets.token_urlsafe(32)
+        d["sessions"][_hash(sid)] = time.time() + SESSION_TTL
+        return sid
+    return _update(go)
+
+
+def session_valid(sid: str) -> bool:
+    return _load()["sessions"].get(_hash(sid), 0) > time.time()
+
+
+def end_session(sid: str) -> None:
+    _update(lambda d: d["sessions"].pop(_hash(sid), None))
 
 
 def match_token(presented: str, tokens: dict[str, str]) -> Optional[str]:
@@ -103,6 +194,7 @@ PUBLIC = frozenset({"*"})
 
 POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/auth/login"): PUBLIC,
+    ("POST", "/auth/logout"): UI,
     ("GET", "/api/oauth/callback"): PUBLIC,  # protected by the OAuth state
     ("GET", "/files"): UI,
     ("WS", "/ws/progress/{project_id}"): UI,
@@ -162,8 +254,17 @@ POLICY: dict[tuple[str, str], frozenset] = {
 # Request checks
 # ---------------------------------------------------------------------------
 
-def host_ok(conn: HTTPConnection) -> bool:
-    return (urlsplit("//" + conn.headers.get("host", "")).hostname or "") in ALLOWED_HOSTNAMES
+_HOST = re.compile(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?")
+
+
+def host_problem(conn: HTTPConnection) -> Optional[tuple[int, str]]:
+    """400 for a malformed Host header, 421 for a well-formed one that isn't this machine (DNS rebinding)."""
+    m = _HOST.fullmatch(conn.headers.get("host", ""))
+    if conn.headers.get("host") and (not m or (m.group(2) and int(m.group(2)) > 65535)):
+        return 400, "Malformed Host header"
+    if not m or m.group(1).lower() not in ALLOWED_HOSTNAMES:
+        return 421, "Host not allowed"
+    return None
 
 
 def authenticate(conn: HTTPConnection) -> tuple[Optional[str], bool, Optional[tuple[int, str]]]:
@@ -176,7 +277,7 @@ def authenticate(conn: HTTPConnection) -> tuple[Optional[str], bool, Optional[tu
     tokens = read_tokens()
     if bearer:
         return match_token(bearer, tokens), False, None
-    if cookie and "ui" in tokens and hmac.compare_digest(cookie.encode(), tokens["ui"].encode()):
+    if cookie and session_valid(cookie):
         return "ui", True, None
     return None, False, None
 
@@ -190,14 +291,17 @@ def csrf_problem(conn: HTTPConnection) -> Optional[str]:
 
 
 def leaf_routes(app) -> list:
-    """Every concrete route. Recent FastAPI wraps each included router in a lazy object, so unwrap it (routers here have no prefix)."""
-    if not hasattr(app.state, "oc_routes"):
-        def walk(routes):
-            for r in routes:
-                inner = getattr(r, "original_router", None)
-                yield from walk(inner.routes) if inner is not None else [r]
-        app.state.oc_routes = list(walk(app.router.routes))
-    return app.state.oc_routes
+    """Every concrete route, recomputed per call so routes added later are seen. Recent FastAPI wraps each included router in a
+    lazy object, so unwrap it (routers here have no prefix)."""
+    def walk(routes):
+        for r in routes:
+            inner = getattr(r, "original_router", None)
+            if inner is None:
+                yield r
+            else:  # low-priority routes (router.frontend()) are only tried after every normal route
+                yield from walk(inner.routes)
+                yield from walk(getattr(inner, "_low_priority_routes", []))
+    return list(walk(app.router.routes))
 
 
 def find_route(app, scope):
@@ -215,8 +319,8 @@ def find_route(app, scope):
 def decide(app, scope) -> tuple[Optional[tuple[int, str]], Optional[str]]:
     """-> ((status, detail) to refuse with, or None to let it through, principal)."""
     conn = HTTPConnection(scope)
-    if not host_ok(conn):
-        return (421, "Host not allowed"), None
+    if bad_host := host_problem(conn):
+        return bad_host, None
     kind = "WS" if scope["type"] == "websocket" else ("GET" if scope["method"] == "HEAD" else scope["method"])
     route, full = find_route(app, scope)
     allowed = POLICY.get((kind, getattr(route, "path", None))) if route and full else None
@@ -228,7 +332,10 @@ def decide(app, scope) -> tuple[Optional[tuple[int, str]], Optional[str]]:
     if principal is None:
         return (401, "Authentication required"), None
     if not full:
-        return None, principal  # authenticated but no such route: the router answers 404/405
+        unmapped = route is None and any(r.matches(scope)[0] != Match.NONE for r in app.router.routes)  # the router would serve it
+        if unmapped or (route is not None and not any(p == getattr(route, "path", None) for _, p in POLICY)):
+            return (403, "No policy for this route"), principal  # fail closed: no CSRF-skip, no handler
+        return None, principal  # nothing matches (404), or a policy'd path with the wrong method (405): no handler runs
     if allowed is None:
         return (403, "No policy for this route"), principal
     if principal not in allowed:
@@ -270,7 +377,7 @@ async def require_guard(conn: HTTPConnection) -> None:
 
 _QUERY = re.compile(r"([?&](?:t|token|code|state|iss|access_token|refresh_token|id_token)=)[^&\s\"]*")
 _TOKENS = [
-    (re.compile(r"Bearer \S+"), "Bearer REDACTED"),
+    (re.compile(r"Bearer \S+", re.IGNORECASE), "Bearer REDACTED"),
     (re.compile(r"ya29\.[\w-]+"), "REDACTED"),
     (re.compile(r"1//[\w-]+"), "REDACTED"),
     (re.compile(r'"((?:access|refresh|id)_token)"\s*:\s*"[^"]+"'), r'"\1": "REDACTED"'),
@@ -280,6 +387,12 @@ _QUIET = ("google", "requests_oauthlib", "oauthlib")  # prefix rule: googleapicl
 
 def redact_query(text: str) -> str:
     return _QUERY.sub(r"\1REDACTED", text)
+
+
+def _scrub(text: str) -> str:
+    for rx, sub in _TOKENS:
+        text = rx.sub(sub, text)
+    return redact_query(text)
 
 
 class RedactQuery(logging.Filter):
@@ -296,10 +409,13 @@ class RedactTokens(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if record.levelno < logging.WARNING and record.name.startswith(_QUIET):
             return False
-        text = record.getMessage()
-        for rx, sub in _TOKENS:
-            text = rx.sub(sub, text)
-        record.msg, record.args = redact_query(text), None
+        record.msg, record.args = _scrub(record.getMessage()), None
+        if record.exc_info and not record.exc_text:  # format the traceback now so it can be redacted too
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = _scrub(record.exc_text)
+        if record.stack_info:
+            record.stack_info = _scrub(record.stack_info)
         return True
 
 
