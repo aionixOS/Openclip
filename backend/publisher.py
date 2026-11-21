@@ -266,14 +266,21 @@ async def sync_schedules() -> None:
     A slot changed after upload (rescheduled in the drawer, or "publish now"): push it to YouTube.
     Compares against yt_publish_at, which we store at upload, so this costs no quota until something changed.
     """
-    rows = await library._rows("""SELECT pb.*, d.timezone FROM publications pb JOIN destinations d ON d.id = pb.destination_id
-                                  JOIN clips c ON c.id = pb.clip_id
+    rows = await library._rows("""SELECT pb.*, d.timezone, c.channel_id, ch.name AS channel_name, ch.usage_rights AS source_rights,
+                                         ch.usage_rights_evidence AS source_rights_evidence
+                                  FROM publications pb JOIN destinations d ON d.id = pb.destination_id
+                                  JOIN clips c ON c.id = pb.clip_id LEFT JOIN channels ch ON ch.id = c.channel_id
                                   WHERE pb.status = 'scheduled' AND pb.platform_video_id != '' AND pb.upload_state = 'done'
                                     AND pb.yt_publish_at IS NOT NULL AND pb.scheduled_at IS NOT NULL AND c.review_status = 'ready'""")
     for pb in rows:
         want = expected_publish(pb["scheduled_at"], pb["timezone"] or library.LOCAL_TZ)
         if want == pb["yt_publish_at"] or (want == "public" and pb["yt_publish_at"] <= datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")):
             continue  # unchanged, or YouTube's own publishAt has already passed (confirm_published handles it)
+        ok, why = library.source_rights_ok(pb)
+        if not ok:  # rights gate: no YouTube call at all; the video stays exactly as it is on YouTube
+            if pb["error"] != why:
+                await library._exec("UPDATE publications SET error = ?, updated_at = ? WHERE id = ?", (why, library.now(), pb["id"]))
+            continue
         status = {"privacyStatus": "public"} if want == "public" else {"privacyStatus": "private", "publishAt": want}
         try:
             yt = await asyncio.to_thread(_service, pb["destination_id"])

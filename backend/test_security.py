@@ -39,9 +39,20 @@ security.ensure_tokens()
 TOK = security.read_tokens()
 assert set(TOK) == set(security.PRINCIPALS)
 bearer = lambda p: {"Authorization": f"Bearer {TOK[p]}"}
-cookie = {"cookie": f"oc_session={TOK['ui']}"}
-browser = {**cookie, "origin": UI_ORIGIN, "x-openclip-csrf": "1"}
 client = TestClient(api.app, base_url="http://127.0.0.1:8000", follow_redirects=False)  # no lifespan: startup would start the queue and publisher
+
+
+def login() -> str:
+    """Sign in the way open.sh does: mint a one-time nonce, redeem it at /auth/login, return the session cookie value."""
+    r = client.get("/auth/login", params={"t": security.mint_nonce()})
+    assert r.status_code == 303, r.status_code
+    client.cookies.clear()  # the test client keeps cookies; every request must carry only what it passes
+    return re.match(r"oc_session=([^;]+)", r.headers["set-cookie"]).group(1)
+
+
+SESSION = login()
+cookie = {"cookie": f"oc_session={SESSION}"}
+browser = {**cookie, "origin": UI_ORIGIN, "x-openclip-csrf": "1"}
 asyncio.run(database.init_db())
 asyncio.run(library.init_schema())
 
@@ -53,7 +64,7 @@ for p in security.PRINCIPALS:
 assert len(set(TOK.values())) == 3 and all(len(t) >= 43 for t in TOK.values())
 src = inspect.getsource(security.match_token)
 assert "hmac.compare_digest" in src and "==" not in src and "return principal" not in src  # compares every principal, no early exit
-assert "hmac.compare_digest" in inspect.getsource(security.authenticate)
+assert "match_token" in inspect.getsource(security.authenticate)  # bearer tokens go through the constant-time compare
 old = TOK["mcp"]
 security.write_token("mcp")  # rotation: the old token stops working at once
 assert client.get("/api/channels", headers={"Authorization": f"Bearer {old}"}).status_code == 401
@@ -129,15 +140,54 @@ assert client.get("/api/channels", headers={**bearer("ui"), "host": "evil.exampl
 assert client.get("/api/channels", headers={**bearer("ui"), "host": "localhost:8000"}).status_code == 200
 assert client.get("/api/channels", headers={**bearer("ui"), "host": "127.0.0.1.evil.example"}).status_code == 421
 
-# --- login flow
-r = client.get("/auth/login", params={"t": TOK["ui"]})
+# --- login flow: a one-time nonce becomes a random server-side session; the ui token never goes in a URL or a cookie
+nonce = security.mint_nonce()
+assert nonce != TOK["ui"]
+r = client.get("/auth/login", params={"t": nonce})
 assert r.status_code == 303 and r.headers["location"] == security.UI_URL
 sc = r.headers["set-cookie"].lower()
-assert f"oc_session={TOK['ui']}".lower() in sc and "httponly" in sc and "samesite=strict" in sc and "path=/" in sc
-client.cookies.clear()  # the test client keeps cookies; every later request must carry only what it passes
-for bad in ({"t": "wrong"}, {"t": TOK["mcp"]}, {}):
+sid = re.match(r"oc_session=([^;]+)", r.headers["set-cookie"]).group(1)
+assert sid not in (TOK["ui"], nonce) and "httponly" in sc and "samesite=strict" in sc and "path=/" in sc and "max-age=2592000" in sc
+assert TOK["ui"] not in r.headers["location"] + r.headers["set-cookie"]
+client.cookies.clear()
+assert client.get("/auth/login", params={"t": nonce}).status_code == 401  # burned: usable once
+stored = open(security.SESSIONS_FILE).read()
+assert sid not in stored and stat.S_IMODE(os.stat(security.SESSIONS_FILE).st_mode) == 0o600  # only the sha256 is kept, in a 0600 file
+assert client.get("/api/channels", headers={"cookie": f"oc_session={sid}"}).status_code == 200
+for bad in ({"t": "wrong"}, {"t": TOK["ui"]}, {"t": TOK["mcp"]}, {"t": sid}, {}):  # the long-lived tokens and a session id are not login credentials
     r = client.get("/auth/login", params=bad)
     assert r.status_code == 401 and "set-cookie" not in r.headers, bad
+    client.cookies.clear()
+assert client.get("/api/channels", headers={"cookie": f"oc_session={TOK['ui']}"}).status_code == 401  # the ui token is not a cookie value
+assert client.get("/api/channels", headers=bearer("ui")).status_code == 200  # but still a Bearer token for scripts
+# an expired nonce and an expired session are refused
+expired = security.mint_nonce()
+def age(d):
+    for kind in d.values():
+        for h in kind:
+            kind[h] = 0
+security._update(age)
+assert client.get("/auth/login", params={"t": expired}).status_code == 401
+assert client.get("/api/channels", headers={"cookie": f"oc_session={sid}"}).status_code == 401
+# logout deletes the session (the cookie needs the CSRF headers, like any cookie write)
+SESSION = login()
+cookie = {"cookie": f"oc_session={SESSION}"}
+browser = {**cookie, "origin": UI_ORIGIN, "x-openclip-csrf": "1"}
+assert client.post("/auth/logout", headers=cookie).status_code == 403
+assert client.post("/auth/logout", headers=browser).status_code == 200
+assert client.get("/api/channels", headers=cookie).status_code == 401
+# rotating the ui token deletes every session
+SESSION = login()
+cookie = {"cookie": f"oc_session={SESSION}"}
+browser = {**cookie, "origin": UI_ORIGIN, "x-openclip-csrf": "1"}
+live = security.mint_nonce()
+security.write_token("ui")
+TOK = security.read_tokens()
+assert client.get("/api/channels", headers=cookie).status_code == 401
+assert client.get("/auth/login", params={"t": live}).status_code == 401
+SESSION = login()
+cookie = {"cookie": f"oc_session={SESSION}"}
+browser = {**cookie, "origin": UI_ORIGIN, "x-openclip-csrf": "1"}
 
 # --- CSRF / Origin for cookie-authenticated writes
 body = {"usage_rights": "none"}
@@ -333,5 +383,129 @@ assert not calls and before == after and after["status"] == "scheduled" and afte
 
 # the other principals' tokens can read but never change rights (already asserted); the UI field is returned for display
 assert "source_rights_evidence" in client.get("/api/library/clips", headers=bearer("mcp")).json()[0]
+
+# --- review fixes
+# M1: a ui "publish now" on an uploaded video must not reach YouTube when the source has no documented rights
+from datetime import timedelta  # noqa: E402
+yt_calls = []
+
+
+class _Exec:
+    def __init__(self, name): self.name = name
+    def execute(self):
+        yt_calls.append(self.name)
+        return {"items": [{"id": "vidM", "status": {"privacyStatus": "public"}}]}
+
+
+class _Videos:
+    def update(self, **kw): return _Exec("update")
+    def list(self, **kw): return _Exec("list")
+
+
+class _YT:
+    def videos(self): return _Videos()
+
+
+publisher.service_factory = lambda d: _YT()
+asyncio.run(clip("m1", ch2))  # ch2 has no rights
+asyncio.run(library._exec("UPDATE clips SET review_status = 'ready' WHERE id = 'm1'"))
+far = "2099-01-01 18:00"
+asyncio.run(library._exec("""UPDATE publications SET status='scheduled', platform_video_id='vidM', upload_state='done', scheduled_at=?, yt_publish_at=?
+                             WHERE clip_id='m1'""", (far, publisher.publish_at_utc(far, "Asia/Kolkata"))))
+now_local = library.local_now("Asia/Kolkata").strftime("%Y-%m-%d %H:%M")
+r = client.put(f"/api/library/clips/m1/publications/{dest['id']}", headers=browser,
+               json={"status": "scheduled", "scheduled_at": now_local, "platform_video_id": "vidM"})
+assert r.status_code == 409 and "usage rights" in r.json()["detail"], r.text  # the API refuses the reschedule
+# even if the row was changed behind the API's back, sync_schedules makes no YouTube call and says why
+asyncio.run(library._exec("UPDATE publications SET scheduled_at = ? WHERE clip_id = 'm1'", (now_local,)))
+yt_calls.clear()
+asyncio.run(publisher.sync_schedules())
+assert yt_calls == [], yt_calls
+mp = asyncio.run(library._rows("SELECT status, error, yt_publish_at FROM publications WHERE clip_id = 'm1'"))[0]
+assert mp["status"] == "scheduled" and "usage rights" in mp["error"] and mp["yt_publish_at"] != "public", mp
+# with rights recorded the same reschedule goes through
+asyncio.run(library._exec("UPDATE channels SET usage_rights = 'own', usage_rights_evidence = 'ours' WHERE id = ?", (ch2["id"],)))
+asyncio.run(publisher.sync_schedules())
+assert "update" in yt_calls
+
+# L1: pointing a channel at another creator resets its recorded rights
+r = client.put(f"/api/channels/{ch2['id']}/rights", json={"usage_rights": "own", "evidence": "ours"}, headers=browser)
+assert r.json()["usage_rights"] == "own"
+body = {k: ch2[k] for k in ("title_filter", "live_minutes", "max_videos_per_run", "clips_per_video", "caption_style", "notes", "copy_style", "exclude_filter")}
+body.update(name="Other Creator", youtube_url=ch2["youtube_url"], output_dir=tmp, active=True, record_live=False)
+assert client.put(f"/api/channels/{ch2['id']}", json=body, headers=browser).json()["usage_rights"] == "own"  # same creator: kept
+body["youtube_url"] = "https://www.youtube.com/@someoneelse"
+moved = client.put(f"/api/channels/{ch2['id']}", json=body, headers=browser).json()
+assert moved["usage_rights"] == "none" and moved["usage_rights_evidence"] == "" and moved["usage_rights_at"] is None, moved
+
+# L2: fail closed. A route the guard cannot map to a policy row is 403 for any authenticated caller; 404 only if nothing matches
+from fastapi import APIRouter  # noqa: E402
+late = APIRouter()
+late.frontend("/admin", directory=tmp)
+api.app.include_router(late)
+open(os.path.join(tmp, "index.html"), "w").write("<h1>x</h1>")
+for who in ("ui", "mcp", "creative-studio"):
+    assert client.get("/admin/index.html", headers=bearer(who)).status_code == 403, who
+assert client.get("/admin/index.html", headers={**browser}).status_code == 403
+r = client.post("/admin/index.html", headers=browser); assert r.status_code == 403, (r.status_code, r.text)
+assert client.get("/admin/index.html").status_code == 401
+assert client.get("/really-nothing", headers=bearer("ui")).status_code == 404
+
+
+@api.app.get("/late-route")  # added after the guard first ran: no policy, so refused (the route list must not go stale)
+async def _late():
+    return {"ok": 1}
+assert client.get("/late-route", headers=bearer("ui")).status_code == 403
+
+# L3: tracebacks and lowercase bearer are redacted
+buf3 = io.StringIO()
+h3 = logging.StreamHandler(buf3)
+h3.setFormatter(logging.Formatter("%(message)s"))
+h3.addFilter(security.RedactTokens())
+lg3 = logging.getLogger("t.exc")
+lg3.propagate = False
+lg3.addHandler(h3)
+try:
+    raise RuntimeError("401 https://x/token?code=4/0AXcode with Bearer ya29.a0SECRETACCESS refresh 1//0gREFRESH")
+except RuntimeError:
+    lg3.exception("callback failed")
+lg3.info("authorization: bearer lowercasetoken123 and BEARER upper456", stack_info=True)
+out3 = buf3.getvalue()
+for leak in ("4/0AXcode", "ya29.a0SECRETACCESS", "1//0gREFRESH", "lowercasetoken123", "upper456"):
+    assert leak not in out3, (leak, out3)
+assert "Traceback" in out3 and "RuntimeError" in out3  # still a useful traceback
+assert logging.getLogger("httpx2").level >= logging.WARNING
+
+# L5: token files: unique 0600 temp, create-only on first start, 0700 parent created
+import subprocess  # noqa: E402
+d = tempfile.mkdtemp()
+security.TOKEN_DIR = os.path.join(d, "api")
+os.makedirs(security.TOKEN_DIR, mode=0o700)
+stale = security.token_file("mcp") + ".tmp"
+open(stale, "w").close()
+os.chmod(stale, 0o644)
+security.write_token("mcp")
+assert stat.S_IMODE(os.stat(security.token_file("mcp")).st_mode) == 0o600
+assert not [f for f in os.listdir(security.TOKEN_DIR) if f.endswith(".tmp") and f != "mcp.token.tmp"]  # no stray temp files
+fresh = os.path.join(tempfile.mkdtemp(), "secrets")
+security.TOKEN_DIR, security.SECRETS_DIR = os.path.join(fresh, "api"), fresh
+security.ensure_tokens()
+assert stat.S_IMODE(os.stat(fresh).st_mode) == 0o700 and stat.S_IMODE(os.stat(security.TOKEN_DIR).st_mode) == 0o700
+security.TOKEN_DIR, security.SECRETS_DIR = os.path.join(os.environ["OPENCLIP_SECRETS_DIR"], "api"), os.environ["OPENCLIP_SECRETS_DIR"]
+child = ("import sys; sys.path.insert(0, %r); import security; security.ensure_tokens(); print(security.read_tokens()['ui'])" % os.path.dirname(os.path.abspath(__file__)))
+for _ in range(12):  # four first-start writers at once: nobody crashes, everybody sees the winner's token
+    race = os.path.join(tempfile.mkdtemp(), "s")
+    ps = [subprocess.Popen([sys.executable, "-c", child], env={**os.environ, "OPENCLIP_SECRETS_DIR": race}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+    res = [p.communicate() for p in ps]
+    final = open(os.path.join(race, "api", "ui.token")).read().strip()
+    assert all(p.returncode == 0 for p in ps), [e for _, e in res]
+    assert all(o.strip() == final for o, _ in res), (res, final)
+
+# Host: malformed is 400 (not a 500), other hosts 421, case-insensitive localhost
+quiet = TestClient(api.app, base_url="http://127.0.0.1:8000", follow_redirects=False, raise_server_exceptions=False)
+for host, want in (("[", 400), ("evil@127.0.0.1", 400), ("127.0.0.1#.evil", 400), ("localhost:8000, evil.com", 400), ("127.0.0.1:99999", 400),
+                   ("LOCALHOST:8000", 200), ("localhost.:8000", 421), ("evil.example", 421), ("", 421)):
+    got = quiet.get("/api/channels", headers={**bearer("mcp"), "host": host}).status_code
+    assert got == want, (host, got, want)
 
 print("test_security: all checks passed")

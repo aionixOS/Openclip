@@ -339,7 +339,8 @@ async def api_create_channel(body: ChannelIn):
 
 @router.put("/api/channels/{channel_id}")
 async def api_update_channel(channel_id: str, body: ChannelIn):
-    if not await get_channel(channel_id):
+    old = await get_channel(channel_id)
+    if not old:
         raise HTTPException(404, "Channel not found")
     _validate_channel(body)
     out = body.output_dir.strip()
@@ -352,6 +353,8 @@ async def api_update_channel(channel_id: str, body: ChannelIn):
         (body.name.strip(), body.youtube_url.strip(), body.title_filter, int(body.active), int(body.record_live), body.live_minutes,
          body.max_videos_per_run, body.clips_per_video, body.caption_style, out, body.notes, body.copy_style, body.exclude_filter, channel_id),
     )
+    if old["youtube_url"].strip() != body.youtube_url.strip():  # rights belong to a creator: repointing the channel forfeits them
+        await _exec("UPDATE channels SET usage_rights='none', usage_rights_evidence='', usage_rights_by='', usage_rights_at=NULL WHERE id=?", (channel_id,))
     return await get_channel(channel_id)
 
 
@@ -656,6 +659,11 @@ async def api_set_publication(clip_id: str, dest_id: str, body: PublicationIn):
         raise HTTPException(400, f"status must be one of {PUBLICATION_STATUSES}")
     if body.scheduled_at and not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", body.scheduled_at):
         raise HTTPException(400, "scheduled_at must be 'YYYY-MM-DD HH:MM'")
+    old = await _rows("SELECT platform_video_id, scheduled_at FROM publications WHERE clip_id = ? AND destination_id = ?", (clip_id, dest_id))
+    if (old and old[0]["platform_video_id"] or body.platform_video_id.strip()) and (body.scheduled_at or None) != (old[0]["scheduled_at"] if old else None):
+        ok, why = source_rights_ok(await get_library_clip(clip_id))
+        if not ok:  # a reschedule would be pushed to YouTube by the publisher
+            raise HTTPException(409, "Can't reschedule an uploaded video: " + why)
     upload_date = body.upload_date or (now()[:10] if body.status not in ("not_uploaded", "scheduled", "failed") else None)
     await _exec(
         """INSERT INTO publications (id, clip_id, destination_id, status, upload_date, url, platform_video_id, notes, scheduled_at, updated_at)
