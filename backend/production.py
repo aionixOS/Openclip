@@ -1,0 +1,418 @@
+"""
+production.py — Nightly multi-channel production: scheduler, discovery, live capture and
+the single job worker.
+
+Every pipeline run (nightly, "Run now", or a manual URL) is a `projects` row with
+status 'queued'. One worker drains the queue in order, so jobs never fight over
+Ollama/ffmpeg. On startup, jobs interrupted mid-pipeline are re-queued; the pipeline
+reuses their cached source, transcript and LLM picks and skips clips already saved.
+"""
+
+import asyncio
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from datetime import datetime, timedelta
+from typing import Awaitable, Callable, Optional
+
+from fastapi import APIRouter, HTTPException  # type: ignore
+from pydantic import BaseModel  # type: ignore
+
+import database  # type: ignore
+import ffbin  # type: ignore
+import library  # type: ignore
+import settings as settings_mod  # type: ignore
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+TMP_DIR = os.getenv("TMP_DIR", os.path.join(os.path.dirname(__file__), "..", "tmp"))
+_pipeline: Optional[Callable[[str, str], Awaitable[None]]] = None
+_wake = asyncio.Event()
+_current_job: Optional[str] = None
+_caffeinate: Optional[subprocess.Popen] = None
+_run_lock = asyncio.Lock()
+
+
+# ---------------------------------------------------------------------------
+# Config (stored in the settings table)
+# ---------------------------------------------------------------------------
+
+MAX_ATTEMPTS = 3  # a network blip at night shouldn't lose a video; an age-restricted one stops after 3 nights
+DEFAULTS = {"production_enabled": "1", "production_time": "20:00", "production_scheduler": "1"}
+
+
+async def get_config() -> dict:
+    cfg = {}
+    for k, v in DEFAULTS.items():
+        cfg[k] = await settings_mod.get_setting(k) or v
+    return {
+        "enabled": cfg["production_enabled"] == "1",
+        "time": cfg["production_time"],
+        "last_run_date": await settings_mod.get_setting("production_last_run_date") or "",
+    }
+
+
+def next_run_at(cfg: dict, at: Optional[datetime] = None) -> Optional[str]:
+    if not cfg["enabled"]:
+        return None
+    at = at or datetime.now()
+    hh, mm = map(int, cfg["time"].split(":"))
+    slot = at.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if cfg["last_run_date"] == at.date().isoformat():
+        slot += timedelta(days=1)  # already ran today
+    elif slot < at:
+        slot = at  # today's slot passed without a run (app was down): due now
+    return slot.isoformat(sep=" ", timespec="minutes")
+
+
+class ConfigIn(BaseModel):
+    enabled: bool
+    time: str
+
+
+@router.get("/api/production/config")
+async def api_get_config():
+    return await get_config()
+
+
+@router.put("/api/production/config")
+async def api_put_config(body: ConfigIn):
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", body.time):
+        raise HTTPException(400, "Time must be HH:MM (24h)")
+    await settings_mod.set_setting("production_enabled", "1" if body.enabled else "0")
+    await settings_mod.set_setting("production_time", body.time)
+    return await get_config()
+
+
+# ---------------------------------------------------------------------------
+# Discovery
+# ---------------------------------------------------------------------------
+
+def _ytdlp(*args: str, timeout: int = 120) -> str:
+    r = subprocess.run(["yt-dlp", "--js-runtimes", "node", *args], capture_output=True, text=True, timeout=timeout)
+    return r.stdout
+
+
+def list_channel_videos(channel_url: str, limit: int = 30) -> list[dict]:
+    """Newest uploads + stream VODs of a channel (flat listing, no downloads)."""
+    base = channel_url.rstrip("/")
+    base = re.sub(r"/(featured|videos|streams|shorts)$", "", base)
+    seen, out = set(), []
+    for tab in ("videos", "streams"):
+        for line in _ytdlp("--flat-playlist", "--playlist-end", str(limit),
+                           "--print", "%(id)s\t%(duration)s\t%(live_status)s\t%(title)s", f"{base}/{tab}").splitlines():
+            parts = line.split("\t", 3)
+            if len(parts) != 4 or parts[0] in seen:
+                continue
+            seen.add(parts[0])
+            dur = float(parts[1]) if parts[1] not in ("NA", "None", "") else 0.0
+            out.append({"id": parts[0], "duration": dur, "live_status": parts[2], "title": parts[3]})
+    return out
+
+
+def current_live(channel_url: str) -> Optional[dict]:
+    base = re.sub(r"/(featured|videos|streams|shorts)/?$", "", channel_url.rstrip("/"))
+    line = _ytdlp("--print", "%(id)s\t%(live_status)s\t%(title)s", f"{base}/live", timeout=60).strip().splitlines()
+    if not line:
+        return None
+    vid, status, title = (line[0].split("\t", 2) + ["", ""])[:3]
+    return {"id": vid, "title": title} if status == "is_live" else None
+
+
+def capture_live(video_id: str, minutes: int, out_path: str) -> None:
+    """Record the most recent `minutes` of a live stream (DVR window) to out_path."""
+    urls = _ytdlp("-g", "-f", "bv*[height<=1080]+ba/b", f"https://www.youtube.com/watch?v={video_id}").split()
+    if not urls:
+        raise RuntimeError("Could not resolve live stream URLs")
+    seg = 2.0
+    try:
+        import httpx  # type: ignore
+        m = re.search(r"#EXTINF:([\d.]+)", httpx.get(urls[0], timeout=20).text)
+        seg = float(m.group(1)) if m else seg
+    except Exception:
+        pass
+    back = -math.ceil(minutes * 60 / seg)
+    cmd = [ffbin.ffmpeg(), "-v", "error", "-y"]
+    for u in urls:
+        cmd += ["-live_start_index", str(back), "-i", u]
+    if len(urls) == 2:
+        cmd += ["-map", "0:v", "-map", "1:a"]
+    cmd += ["-t", str(minutes * 60), "-c", "copy", out_path]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=minutes * 60 + 900)
+    if r.returncode != 0 or not os.path.exists(out_path):
+        raise RuntimeError(f"Live capture failed: {r.stderr[-500:]}")
+
+
+async def _processed_video_ids() -> set[tuple[str, str]]:
+    """(video_id, strategy) pairs already queued: each strategy evaluates a source on its own."""
+    rows = await library._rows("SELECT video_id, COALESCE(strategy, 'streamer') AS strategy FROM projects WHERE video_id IS NOT NULL AND COALESCE(kind,'manual') != 'live'")
+    return {(r["video_id"], r["strategy"]) for r in rows}
+
+
+async def channel_strategies(channel: dict) -> list[dict]:
+    """
+    The strategies this source feeds, each with its own title filters: a route's include filter replaces
+    the channel's title filter (NULL keeps it, '' = every title) and its exclude adds to the channel's.
+    So Kai -> Okapi Gamer can take GTA titles while Kai -> Chilled Clips takes everything except GTA.
+    Unrouted sources keep the original streamer behaviour.
+    """
+    rows = await library._rows("""SELECT d.strategy, r.include_filter, r.exclude_filter FROM routes r JOIN destinations d ON d.id = r.destination_id
+                                  WHERE r.channel_id = ? ORDER BY d.strategy DESC""", (channel["id"],))
+    out, seen = [], set()
+    for r in rows or [{"strategy": "streamer", "include_filter": None, "exclude_filter": ""}]:
+        if r["strategy"] in seen:
+            continue
+        seen.add(r["strategy"])
+        inc = channel["title_filter"] if r["include_filter"] is None else r["include_filter"]
+        exc = "|".join(x for x in (channel.get("exclude_filter") or "", r["exclude_filter"] or "") if x)
+        out.append({"strategy": r["strategy"], "include": re.compile(inc, re.I) if inc else None,
+                    "exclude": re.compile(exc, re.I) if exc else None})
+    return out
+
+
+def title_ok(route: dict, title: str) -> bool:
+    return (not route["include"] or bool(route["include"].search(title))) and not (route["exclude"] and route["exclude"].search(title))
+
+
+async def queue_job(youtube_url: str, channel_id: Optional[str], kind: str, run_id: Optional[str],
+                    title: Optional[str] = None, source_path: Optional[str] = None, project_id: Optional[str] = None,
+                    strategy: str = "streamer") -> str:
+    pid = project_id or str(uuid.uuid4())
+    await library._exec(
+        """INSERT INTO projects (id, youtube_url, title, status, created_at, channel_id, video_id, kind, run_id, queued_at, source_path, strategy)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (pid, youtube_url, title, "queued", library.now(), channel_id, library.video_id_from_url(youtube_url), kind, run_id,
+         library.now(), source_path, strategy),
+    )
+    _wake.set()
+    return pid
+
+
+async def start_run(trigger: str) -> dict:
+    """Discover new work for every active channel and queue it. Live captures happen right here,
+    before the VOD queue, because a stream may end while waiting its turn."""
+    async with _run_lock:
+        _keep_awake(True)  # discovery + live capture can take a while; the worker releases it when idle
+        run_id, run_date = str(uuid.uuid4()), datetime.now().date().isoformat()
+        await library._exec("INSERT INTO runs (id, run_date, trigger, status, started_at) VALUES (?,?,?,?,?)",
+                            (run_id, run_date, trigger, "discovering", library.now()))
+        if trigger == "schedule":  # a manual "Run now" must not cancel tonight's scheduled run
+            await settings_mod.set_setting("production_last_run_date", run_date)
+        done = await _processed_video_ids()
+        queued, notes = 0, []
+        retry = await library._rows("SELECT id FROM projects WHERE status = 'error' AND attempts < ? AND COALESCE(kind,'') != 'live'", (MAX_ATTEMPTS,))
+        for r in retry:
+            await library._exec("UPDATE projects SET status = 'queued', error = NULL, queued_at = ?, run_id = ? WHERE id = ?", (library.now(), run_id, r["id"]))
+        if retry:
+            notes.append(f"retrying {len(retry)} failed job(s)")
+            queued += len(retry)
+        for ch in await library.list_channels(active_only=True):
+            routes = await channel_strategies(ch)
+            try:  # live capture failing (timeout, ended stream) must not skip this channel's VODs
+                if ch["record_live"]:
+                    live = await asyncio.to_thread(current_live, ch["youtube_url"])
+                    live_routes = [r for r in routes if live and title_ok(r, live["title"])]
+                    if live_routes:
+                        pid = str(uuid.uuid4())
+                        pdir = os.path.join(TMP_DIR, pid)
+                        os.makedirs(pdir, exist_ok=True)
+                        src = os.path.join(pdir, "live_capture.mp4")
+                        await asyncio.to_thread(capture_live, live["id"], ch["live_minutes"], src)
+                        for k, strat in enumerate(r["strategy"] for r in live_routes):  # each job deletes its source when done, so each gets its own copy
+                            spid = pid if k == 0 else str(uuid.uuid4())
+                            ssrc = src
+                            if k:
+                                os.makedirs(os.path.join(TMP_DIR, spid), exist_ok=True)
+                                ssrc = os.path.join(TMP_DIR, spid, "live_capture.mp4")
+                                shutil.copy2(src, ssrc)
+                            await queue_job(f"https://www.youtube.com/watch?v={live['id']}", ch["id"], "live", run_id,
+                                            f"{live['title']} (live, last {ch['live_minutes']} min)", ssrc, spid, strategy=strat)
+                            queued += 1
+            except Exception as e:
+                logger.exception("Live capture failed for %s", ch["name"])
+                notes.append(f"{ch['name']}: live capture failed ({e})")
+            try:
+                vids = await asyncio.to_thread(list_channel_videos, ch["youtube_url"])
+                eligible = [v for v in vids if v["live_status"] not in ("is_live", "is_upcoming") and v["duration"] >= 120]
+                picks = []
+                for route in routes:  # newest unprocessed videos that pass this route's filters
+                    strat = route["strategy"]
+                    for v in [v for v in eligible if (v["id"], strat) not in done and title_ok(route, v["title"])][: ch["max_videos_per_run"]]:
+                        await queue_job(f"https://www.youtube.com/watch?v={v['id']}", ch["id"], "vod", run_id, v["title"], strategy=strat)
+                        done.add((v["id"], strat))
+                        picks.append(v)
+                        queued += 1
+                notes.append(f"{ch['name']}: {len(picks)} video(s)")
+            except Exception as e:
+                logger.exception("Discovery failed for %s", ch["name"])
+                notes.append(f"{ch['name']}: discovery failed ({e})")
+        try:  # after queueing, so a slow refresh never delays live capture or the queue
+            await refresh_reference()
+        except Exception as e:
+            logger.exception("Reference refresh failed")
+            notes.append(f"reference refresh failed ({e})")
+        status = "running" if queued else "done"
+        await library._exec("UPDATE runs SET status = ?, summary = ?, finished_at = ? WHERE id = ?",
+                            (status, "; ".join(notes), None if queued else library.now(), run_id))
+        return {"run_id": run_id, "queued": queued, "summary": notes}
+
+
+async def refresh_reference(force: bool = False) -> dict:
+    """Weekly: re-measure the top Shorts of each source with Creative Studio's analyzer (takes a few minutes)."""
+    import shorts  # heavy imports stay out of module load
+    prof = json.loads(await settings_mod.get_setting("reference_profile") or "{}")
+    week_ago = (datetime.now() - timedelta(days=7)).isoformat()
+    if not force and prof.get("updated_at", "") > week_ago:
+        return prof
+    new = await asyncio.to_thread(shorts.build_profile, await library.list_channels(active_only=True))
+    if new["samples"]:
+        await settings_mod.set_setting("reference_profile", json.dumps(new))
+        return new
+    return prof
+
+
+@router.get("/api/reference")
+async def api_reference():
+    return json.loads(await settings_mod.get_setting("reference_profile") or "{}")
+
+
+@router.post("/api/reference/refresh")
+async def api_reference_refresh():
+    asyncio.create_task(refresh_reference(force=True))
+    return {"started": True}
+
+
+@router.post("/api/production/run")
+async def api_run_now():
+    return await start_run("manual")
+
+
+# ---------------------------------------------------------------------------
+# Worker + scheduler
+# ---------------------------------------------------------------------------
+
+def _keep_awake(on: bool) -> None:
+    global _caffeinate
+    if on and _caffeinate is None:
+        _caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    elif not on and _caffeinate is not None:
+        _caffeinate.terminate()
+        _caffeinate = None
+
+
+async def _finish_runs() -> None:
+    for run in await library._rows("SELECT id FROM runs WHERE status = 'running'"):
+        left = await library._rows(
+            f"SELECT COUNT(*) AS n FROM projects WHERE run_id = ? AND status IN ({','.join('?' * len(library.JOB_ACTIVE))})",
+            (run["id"], *library.JOB_ACTIVE))
+        if left[0]["n"] == 0:
+            await library._exec("UPDATE runs SET status = 'done', finished_at = ? WHERE id = ?", (library.now(), run["id"]))
+
+
+async def _worker() -> None:
+    global _current_job
+    while True:
+        rows = await library._rows("SELECT id, youtube_url FROM projects WHERE status = 'queued' ORDER BY queued_at LIMIT 1")
+        if not rows:
+            _keep_awake(False)
+            await _finish_runs()
+            _wake.clear()
+            try:
+                await asyncio.wait_for(_wake.wait(), timeout=60)
+            except asyncio.TimeoutError:
+                pass
+            continue
+        _keep_awake(True)
+        job = rows[0]
+        _current_job = job["id"]
+        await library._exec("UPDATE projects SET status = 'pending', started_at = ?, error = NULL, attempts = attempts + 1 WHERE id = ?", (library.now(), job["id"]))
+        try:
+            await _pipeline(job["id"], job["youtube_url"])  # type: ignore[misc]
+        except Exception as e:  # the pipeline records its own errors; this is a last resort
+            logger.exception("Job %s crashed", job["id"])
+            await library._exec("UPDATE projects SET status = 'error', error = ?, finished_at = ? WHERE id = ?", (str(e), library.now(), job["id"]))
+        _current_job = None
+        await _finish_runs()
+
+
+async def _scheduler() -> None:
+    while True:
+        try:
+            cfg = await get_config()
+            nxt = next_run_at(cfg)
+            if nxt and nxt <= datetime.now().isoformat(sep=" ", timespec="minutes"):
+                logger.info("Scheduled production starting")
+                await start_run("schedule")
+        except Exception:
+            logger.exception("Scheduler tick failed")
+        await asyncio.sleep(30)
+
+
+async def start(pipeline: Callable[[str, str], Awaitable[None]]) -> None:
+    """Called once at app startup."""
+    global _pipeline
+    _pipeline = pipeline
+    # Resume: anything interrupted mid-pipeline goes back to the queue (in its original order).
+    await library._exec(
+        f"UPDATE projects SET status = 'queued', queued_at = COALESCE(queued_at, created_at) WHERE status IN ({','.join('?' * len(library.JOB_ACTIVE))})",
+        library.JOB_ACTIVE)
+    asyncio.create_task(_worker())
+    if os.getenv("OPENCLIP_SCHEDULER", "1") == "1":
+        asyncio.create_task(_scheduler())
+
+
+# ---------------------------------------------------------------------------
+# Status + jobs API
+# ---------------------------------------------------------------------------
+
+async def status() -> dict:
+    cfg = await get_config()
+    counts = {r["status"]: r["n"] for r in await library._rows("SELECT status, COUNT(*) AS n FROM projects GROUP BY status")}
+    runs = await library._rows("SELECT * FROM runs ORDER BY started_at DESC LIMIT 1")
+    current = None
+    if _current_job:
+        rows = await library._rows("SELECT id, title, status, started_at FROM projects WHERE id = ?", (_current_job,))
+        current = rows[0] if rows else None
+    return {
+        "enabled": cfg["enabled"], "time": cfg["time"], "next_run_at": next_run_at(cfg),
+        "queued": counts.get("queued", 0), "failed": counts.get("error", 0),
+        "running": bool(_current_job), "current_job": current,
+        "last_run": runs[0] if runs else None,
+    }
+
+
+@router.get("/api/production/status")
+async def api_status():
+    return await status()
+
+
+@router.get("/api/production/jobs")
+async def api_jobs(limit: int = 100):
+    return await library._rows(
+        """SELECT p.id, p.title, p.youtube_url, p.status, p.kind, p.error, p.created_at, p.queued_at, p.started_at, p.finished_at,
+                  ch.name AS channel_name, (SELECT COUNT(*) FROM clips c WHERE c.project_id = p.id) AS clip_count
+           FROM projects p LEFT JOIN channels ch ON ch.id = p.channel_id
+           ORDER BY COALESCE(p.queued_at, p.created_at) DESC LIMIT ?""", (limit,))
+
+
+@router.get("/api/production/runs")
+async def api_runs(limit: int = 30):
+    return await library._rows("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,))
+
+
+@router.post("/api/production/jobs/{job_id}/retry")
+async def api_retry(job_id: str):
+    rows = await library._rows("SELECT status FROM projects WHERE id = ?", (job_id,))
+    if not rows:
+        raise HTTPException(404, "Job not found")
+    if rows[0]["status"] not in ("error", "done"):
+        raise HTTPException(409, "Job is already queued or running")
+    await library._exec("UPDATE projects SET status = 'queued', error = NULL, queued_at = ? WHERE id = ?", (library.now(), job_id))
+    _wake.set()
+    return {"success": True}
