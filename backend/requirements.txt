@@ -15,3 +15,7 @@ Pillow
 numpy
 youtube-transcript-api
 google-genai
+google-api-python-client==2.202.0
+google-auth==2.62.2
+google-auth-oauthlib==1.5.0
+httplib2==0.32.1
