@@ -59,6 +59,19 @@ import llm  # type: ignore
 import reframer # type: ignore
 import captioner # type: ignore
 import settings as settings_mod  # type: ignore
+import ffbin  # type: ignore
+import library  # type: ignore
+import production  # type: ignore
+import copywriter  # type: ignore
+import shorts  # type: ignore
+import strategies  # type: ignore
+import publisher  # type: ignore
+import render  # type: ignore
+import effects  # type: ignore
+import json
+import numpy as np
+import uuid
+import subprocess
 
 import logging
 
@@ -70,6 +83,22 @@ logging.basicConfig(
     ]
 )
 logger = logging.getLogger(__name__)
+# DEBUG from these grows the log without bound; the Google auth libraries log OAuth tokens at DEBUG
+for _noisy in ("aiosqlite", "httpcore", "httpx", "multipart", "requests_oauthlib", "oauthlib", "google_auth_oauthlib",
+               "googleapiclient", "google.auth", "urllib3"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+
+class _RedactOAuthQuery(logging.Filter):
+    """uvicorn's access log prints full URLs; the OAuth callback's code/state must never reach the log."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(re.sub(r"\b(code|state|iss|scope)=[^&\s]*", r"\1=[REDACTED]", a) if isinstance(a, str) and "oauth" in a else a
+                                for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_RedactOAuthQuery())
 
 # ---------------------------------------------------------------------------
 # App setup
@@ -84,7 +113,10 @@ app = FastAPI(
 # Allow the Next.js frontend dev server
 _allowed_origins = [
     "http://localhost:3000",
+    "http://localhost:3300",  # UI since 2026-11-20 (Langfuse in Docker holds 3000)
+    "http://127.0.0.1:3300",
     "http://localhost:5000",
+    "http://localhost:5001",  # dev frontend (points at the dev backend on 8001)
 ]
 _replit_domain = os.environ.get("REPLIT_DEV_DOMAIN")
 if _replit_domain:
@@ -104,6 +136,9 @@ TMP_DIR = os.getenv("TMP_DIR", os.path.join(os.path.dirname(__file__), "..", "tm
 os.makedirs(TMP_DIR, exist_ok=True)
 
 app.mount("/files", StaticFiles(directory=TMP_DIR), name="files")
+app.include_router(library.router)
+app.include_router(production.router)
+app.include_router(publisher.router)
 
 
 # ---------------------------------------------------------------------------
@@ -144,8 +179,11 @@ async def _broadcast(project_id: str, stage: str, percent: float, message: str) 
 async def on_startup() -> None:
     """Ensure the SQLite tables exist when the server starts."""
     await database.init_db()
+    await library.init_schema()
     os.makedirs(TMP_DIR, exist_ok=True)
     logger.info("Database initialised, tmp dir ready at %s", TMP_DIR)
+    await production.start(_run_pipeline)
+    publisher.start()
 
 
 # ---------------------------------------------------------------------------
@@ -208,178 +246,246 @@ class ProjectDetailResponse(BaseModel):
 
 async def _run_pipeline(project_id: str, youtube_url: str) -> None:
     """
-    Execute the full AI-powered pipeline in the background.
+    Execute the full AI-powered pipeline for one queued job (called by production's worker).
 
     Steps:
-        1. Download the video using yt-dlp.
-        2. Extract transcript (YouTube captions → Whisper fallback).
-        3. Send transcript to LLM for clip suggestions.
-        4. Cut clips at LLM-suggested timestamps.
-        5. Save clip records to the database.
+        1. Source: the live capture already recorded, else download with yt-dlp.
+        2. Transcript (YouTube captions → Whisper fallback), cached in the job folder.
+        3. LLM clip picks, cached in the job folder; top N per the channel's setting.
+        4. Per pick: reframe, caption, thumbnail, file into the channel's library folder,
+           register with complete metadata. Picks already saved are skipped (resume).
+        5. Delete the downloaded source once every clip exists (transcript/picks stay cached).
     """
     project_dir = os.path.join(TMP_DIR, project_id)
     clips_dir = os.path.join(project_dir, "clips")
     os.makedirs(clips_dir, exist_ok=True)
+    tx_cache = os.path.join(project_dir, "transcript.json")
+    picks_cache = os.path.join(project_dir, "suggestions.json")
+
+    async def fail(msg: str) -> None:
+        await library._exec("UPDATE projects SET status = 'error', error = ?, finished_at = ? WHERE id = ?", (msg, library.now(), project_id))
+        await _broadcast(project_id, "error", 0, msg)
 
     try:
-        if await database.get_project(project_id) is None:
+        rows = await library._rows("SELECT * FROM projects WHERE id = ?", (project_id,))
+        if not rows:
             return
-
-        # Capture the running event loop for threadsafe callbacks
+        job = rows[0]
+        channel = await library.get_channel(job["channel_id"]) if job.get("channel_id") else None
+        strat = strategies.get(job.get("strategy"))
         loop = asyncio.get_running_loop()
 
-        # ---- STEP 1: Download ----
-        await database.update_project_status(project_id, "downloading")
-        await _broadcast(project_id, "downloading", 5, "Starting download…")
+        # ---- STEP 1: Source ----
+        file_path = job.get("source_path")
+        if file_path and os.path.exists(file_path):
+            video_duration = downloader._get_duration(file_path)
+            title = job.get("title") or os.path.basename(file_path)
+        else:
+            await database.update_project_status(project_id, "downloading")
+            await _broadcast(project_id, "downloading", 5, "Starting download…")
 
-        def download_progress(percent: float, msg: str):
-            asyncio.run_coroutine_threadsafe(
-                _broadcast(project_id, "downloading", min(percent * 0.2 + 5, 25), msg),
-                loop,
-            )
+            def download_progress(percent: float, msg: str):
+                asyncio.run_coroutine_threadsafe(
+                    _broadcast(project_id, "downloading", min(percent * 0.2 + 5, 25), msg), loop)
 
-        result = await asyncio.to_thread(
-            downloader.download_video,
-            youtube_url,
-            project_dir,
-            download_progress,
-        )
-
-        file_path = result["file_path"]
-        title = result["title"]
-        video_duration = result["duration_seconds"]
-
+            result = await asyncio.to_thread(downloader.download_video, youtube_url, project_dir, download_progress)
+            file_path, title, video_duration = result["file_path"], result["title"], result["duration_seconds"]
+            await library._exec("UPDATE projects SET source_path = ? WHERE id = ?", (file_path, project_id))
         await database.update_project_title(project_id, title)
-        await _broadcast(project_id, "downloading", 25, "Download complete")
+        await _broadcast(project_id, "downloading", 25, "Source ready")
 
-        # ---- STEP 2: Extract Transcript ----
+        # ---- STEP 2: Transcript ----
         await database.update_project_status(project_id, "transcribing")
-        await _broadcast(project_id, "transcribing", 30, "Extracting transcript…")
+        if not os.path.exists(tx_cache) and job.get("video_id") and job.get("kind") != "live":
+            # another strategy's job on the same video already transcribed it
+            for r in await library._rows("SELECT id FROM projects WHERE video_id = ? AND id != ?", (job["video_id"], project_id)):
+                other = os.path.join(TMP_DIR, r["id"], "transcript.json")
+                if os.path.exists(other):
+                    shutil.copy2(other, tx_cache)
+                    break
+        if os.path.exists(tx_cache):
+            transcript_segments = json.load(open(tx_cache))
+        else:
+            def transcript_progress(percent: float, msg: str):
+                asyncio.run_coroutine_threadsafe(
+                    _broadcast(project_id, "transcribing", 30 + (percent / 100) * 20, msg), loop)
 
-        def transcript_progress(percent: float, msg: str):
-            scaled = 30 + (percent / 100) * 20  # 30-50 range
-            asyncio.run_coroutine_threadsafe(
-                _broadcast(project_id, "transcribing", scaled, msg),
-                loop,
-            )
-
-        transcript_segments = await transcriber.extract_captions(
-            youtube_url,
-            file_path,
-            progress_callback=transcript_progress,
-        )
-        
+            if job.get("kind") == "live":  # captions of a live stream don't match a captured window
+                transcript_segments = await transcriber._get_whisper_transcript(file_path)
+            else:
+                transcript_segments = await transcriber.extract_captions(youtube_url, file_path, progress_callback=transcript_progress)
+            if transcript_segments:
+                json.dump(transcript_segments, open(tx_cache, "w"))
         if not transcript_segments:
-            await database.update_project_status(project_id, "error")
-            await _broadcast(project_id, "error", 0, "Could not extract captions from this video.")
-            return
-
+            return await fail("Could not extract a transcript from this video.")
         await _broadcast(project_id, "transcribing", 50, "Transcript ready")
 
-        # ---- STEP 3: LLM Clip Suggestions ----
+        # ---- STEP 3: LLM clip picks ----
         await database.update_project_status(project_id, "analyzing")
-        await _broadcast(project_id, "analyzing", 55, "AI analyzing video…")
+        if os.path.exists(picks_cache):
+            suggestions = json.load(open(picks_cache))
+        else:
+            provider = await settings_mod.get_setting("llm_provider") or "openai"
+            api_key = await settings_mod.get_setting("llm_api_key") or ""
+            model = await settings_mod.get_setting("llm_model") or ""
 
-        provider = await settings_mod.get_setting("llm_provider") or "openai"
-        api_key = await settings_mod.get_setting("llm_api_key") or ""
-        model = await settings_mod.get_setting("llm_model") or ""
-
-        try:
             def analyze_progress(stage: str, percent: float, msg: str):
-                asyncio.run_coroutine_threadsafe(
-                    _broadcast(project_id, stage, percent, msg),
-                    loop,
-                )
+                asyncio.run_coroutine_threadsafe(_broadcast(project_id, stage, percent, msg), loop)
 
-            suggestions: list[dict] = await llm.get_clip_suggestions(
-                transcript_segments, provider, api_key, model, video_duration,
-                progress_callback=analyze_progress
-            )
-
-        except Exception as e:
-            msg = str(e).lower()
-            if "401" in msg or "403" in msg:
-                err_msg = "Invalid API key. Check your settings."
-            elif "429" in msg:
-                err_msg = "Rate limit hit. Wait a moment and try again."
-            else:
-                err_msg = f"AI Error: {e}"
-            await database.update_project_status(project_id, "error")
-            await _broadcast(project_id, "error", 0, err_msg)
+            try:
+                signals = await asyncio.to_thread(shorts.moment_signals, file_path) if strat.use_signals else None
+                suggestions = await llm.get_clip_suggestions(
+                    transcript_segments, provider, api_key, model, video_duration, progress_callback=analyze_progress,
+                    strategy=strat if strat.pick_brief else None, signals=signals)
+            except Exception as e:
+                msg = str(e).lower()
+                if "401" in msg or "403" in msg:
+                    return await fail("Invalid API key. Check your settings.")
+                if "429" in msg:
+                    return await fail("Rate limit hit. Wait a moment and try again.")
+                return await fail(f"AI Error: {e}")
+            limit = (strat.max_clips or (channel["clips_per_video"] if channel else len(suggestions)))
+            suggestions = sorted(sorted(suggestions, key=lambda s: -s.get("viral_score", 0))[:limit], key=lambda s: s["start"])
+            json.dump(suggestions, open(picks_cache, "w"))
+        if not suggestions and strat.min_score:  # a quality threshold may rightly find nothing worth clipping
+            await library._exec("UPDATE projects SET status = 'done', error = ?, finished_at = ? WHERE id = ?",
+                                (f"No moment reached {strat.label}'s threshold ({strat.min_score})", library.now(), project_id))
+            await _broadcast(project_id, "done", 100, "No moment met the quality bar")
             return
-
         if not suggestions:
-            await database.update_project_status(project_id, "error")
-            await _broadcast(project_id, "error", 0, "AI could not find clip moments. Try a different video or check your API key.")
-            return
+            return await fail("AI could not find clip moments in this video.")
+        await _broadcast(project_id, "analyzing", 75, f"Found {len(suggestions)} clip suggestions")
 
-        await _broadcast(
-            project_id, "analyzing", 75,
-            f"Found {len(suggestions)} clip suggestions",
-        )
-
-        # ---- STEP 4: Cut Clips & Reframe ----
+        # ---- STEP 4: Render, file and register each clip ----
         await database.update_project_status(project_id, "processing")
+        caption_style = channel["caption_style"] if channel else await settings_mod.get_setting("caption_style")
+        done_rows = await library._rows("SELECT start_time, title FROM clips WHERE project_id = ?", (project_id,))
+        existing = {round(r["start_time"], 1) for r in done_rows}
+        used_titles, used_angles = [r["title"] for r in done_rows if r["title"]], []  # copy must not repeat openers within a video
+        out_root = channel["output_dir"] if channel else os.path.join(library.DEFAULT_LIBRARY_DIR, "manual")
+        run_rows = await library._rows("SELECT run_date FROM runs WHERE id = ?", (job.get("run_id"),)) if job.get("run_id") else []
+        day_dir = os.path.join(out_root, run_rows[0]["run_date"] if run_rows else library.now()[:10])
+        os.makedirs(day_dir, exist_ok=True)
+        profile = json.loads(await settings_mod.get_setting("reference_profile") or "{}")
+        length = shorts.target_length(profile)
 
         for i, suggestion in enumerate(suggestions):
-            progress_pct = 75 + (i / len(suggestions) * 20)
-            await _broadcast(project_id, "processing", progress_pct, 
-                             f"Processing clip {i+1} of {len(suggestions)}...")
-            
-            clip = await reframer.process_clip(
-                file_path, suggestion, clips_dir, project_id
-            )
-            
-            # STEP 5 — BURN CAPTIONS
-            caption_style = await settings_mod.get_setting("caption_style")
-            if caption_style and caption_style != "none":
-                progress_pct = 90 + (i / len(suggestions) * 8)
-                await _broadcast(project_id, "processing", progress_pct, 
-                                 f"Adding captions to clip {i+1}...")
-                captioned_clip = await captioner.burn_captions(
-                    clip['file_path'],
-                    transcript_segments,           # full transcript from Step 2
-                    suggestion['start'],  # clip start time in original video
-                    suggestion['end'],    # clip end time
-                    caption_style
-                )
-                # Replace clip file with captioned version
-                os.replace(captioned_clip, clip['file_path'])
-                clip["caption_style"] = caption_style
+            # Cut to the niche's Short length around the reaction peak, edges on speech boundaries.
+            # Deterministic, so a resumed job lands on the same start and skips clips already made.
+            if strat.use_reference_length:
+                suggestion = await asyncio.to_thread(shorts.fit_window, file_path, suggestion, transcript_segments, video_duration, length)
+            else:  # the moment decides its own length; only clean up the edges
+                a, b = shorts.snap_edges(suggestion["start"], suggestion["end"], transcript_segments, video_duration)
+                suggestion = {**suggestion, "start": round(a, 2), "end": round(b, 2)}
+            if round(suggestion["start"], 1) in existing:
+                continue  # resume: already rendered and registered
+            await _broadcast(project_id, "processing", 75 + (i / len(suggestions) * 20), f"Processing clip {i+1} of {len(suggestions)}...")
+            talky = shorts.audio_note(transcript_segments, suggestion["start"], suggestion["end"]) is None
+            if strat.name_streamer and len(copywriter.clip_excerpt(transcript_segments, suggestion["start"], suggestion["end"]).split()) < 12:
+                logger.info("Skipping a clip of %s at %.0fs: under 12 spoken words, nothing to title it from", project_id, suggestion["start"])
+                continue
+            style = strat.caption_style or caption_style
+            captions_on = bool(style and style != "none" and (talky or not strat.captions_need_talk))
 
-            filename = os.path.basename(clip["file_path"])
-            file_url = f"/files/{project_id}/clips/{filename}"
+            # Copy first: it needs only the transcript, and the hook must be known before the render.
+            tag_name = (channel["name"] if channel else "") if strat.name_streamer else ""
+            meta = {**library.complete_metadata(suggestion, tag_name), "hook": suggestion.get("hook")}
+            copy = None
+            if channel and (strat.copy_voice or channel.get("copy_style", "").strip()):
+                await _broadcast(project_id, "processing", 75 + (i / len(suggestions) * 20), f"Writing copy for clip {i+1}...")
+                try:
+                    copy = await copywriter.write_copy(
+                        copy_style="" if strat.copy_voice else channel["copy_style"],
+                        streamer=channel["name"] if strat.name_streamer else "", voice=strat.copy_voice, source_title=title,
+                        excerpt=copywriter.clip_excerpt(transcript_segments, suggestion["start"], suggestion["end"]),
+                        reason=suggestion.get("reason", ""), used_titles=used_titles, used_angles=used_angles,
+                        fallback_title=suggestion.get("title", ""))
+                    if copy:
+                        # complete_metadata adds what the copywriter leaves out: the streamer's own tag (if the strategy names them) and #Shorts
+                        meta = {**library.complete_metadata(copy, tag_name), "hook": copy["hook"]}
+                        used_angles.append(copy.get("angle", ""))
+                except Exception:
+                    # A copy failure must not lose the clip: keep the default metadata, no hook.
+                    logger.exception("Copywriter failed for a clip of %s; using default metadata", project_id)
+            burn = copy["hook"] if (copy and strat.burn_hook) else None
 
-            await database.save_clip(
-                project_id=project_id,
-                file_path=file_url,
-                start_time=clip["start_time"],
-                end_time=clip["end_time"],
-                title=clip.get("title"),
-                reason=clip.get("reason"),
-                viral_score=clip.get("viral_score"),
-                face_count=clip.get("face_count"),
-                layout_mode=clip.get("layout_mode"),
-                caption_style=clip.get("caption_style"),
-                needs_user_confirm=clip.get("needs_user_confirm", False),
-                reframed=clip.get("reframed", True),
-                hashtags=suggestion.get("hashtags", []),
-                tags=suggestion.get("tags", []),
-            )
+            await _broadcast(project_id, "processing", 75 + (i / len(suggestions) * 20), f"Rendering clip {i+1}...")
+            clip = pol = None
+            hook_burned = False
+            fx_plan: list = []
+            if strat.effects and render.RENDERER == "single":
+                s0, s1 = suggestion["start"], suggestion["end"]
+                lines = [{"start": g["start"] - s0, "text": g["text"]} for g in transcript_segments if s0 <= g["start"] < s1]
+                try:
+                    env = await asyncio.to_thread(shorts.rms_envelope, file_path, s0, s1 - s0)
+                    peaks = sorted(i * 0.1 for i in env.argsort()[::-1][:20] if env[i] > float(np.median(env)) + 10)[:4]
+                except Exception:
+                    peaks = []
+                fx_plan = await effects.plan(suggestion.get("moment_type"), suggestion.get("reason", ""), lines, peaks, s1 - s0)
+            if render.RENDERER == "single":  # one encode; None/raise -> the legacy multi-pass path below
+                out = os.path.join(clips_dir, f"clip_{project_id}_{suggestion['start']}.mp4")
+                try:
+                    r = await asyncio.to_thread(render.render_clip, file_path, suggestion["start"], suggestion["end"], out,
+                                                layout=strat.layout, transcript=transcript_segments,
+                                                caption_style=style if captions_on else None, hook=burn, sfx=strat.sfx,
+                                                min_silence=strat.min_silence, effects=fx_plan)
+                except Exception:
+                    logger.exception("Single-pass render failed for clip %d; using the legacy path", i + 1)
+                    r = None
+                if r:
+                    clip = {"file_path": out, "duration": suggestion["end"] - suggestion["start"],
+                            "face_count": r["face_count"], "layout_mode": r["layout_mode"]}
+                    pol, hook_burned = {"sfx": r["sfx"], "removed_s": r["removed_s"], "encoder": r["encoder"], "effects": r["effects"]}, bool(burn)
+            if clip is None:
+                clip = await reframer.process_clip(file_path, suggestion, clips_dir, project_id, layout=strat.layout)
+                if captions_on:
+                    captioned = await captioner.burn_captions(
+                        clip["file_path"], transcript_segments, suggestion["start"], suggestion["end"], style)
+                    os.replace(captioned, clip["file_path"])
+                if burn:
+                    try:
+                        copywriter.burn_hook(clip["file_path"], burn)
+                        hook_burned = True
+                    except Exception:
+                        logger.exception("Hook overlay failed for clip %d; keeping it without the hook", i + 1)
+                pol = {**await asyncio.to_thread(shorts.polish, clip["file_path"], hook_burned, strat.sfx, strat.min_silence), "encoder": "legacy"}
+            logger.info("Render for clip %d: %s", i + 1, pol)
+            used_titles.append(meta["title"])
+            clip_id = str(uuid.uuid4())
+            final = library.unique_path(day_dir, meta["title"], clip_id)
+            shutil.move(clip["file_path"], final)
+            thumb = final[:-4] + ".jpg"
+            subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-ss", str(min(3.0, clip["duration"] / 2)), "-i", final,
+                            "-frames:v", "1", "-vf", "scale=360:-1", thumb], capture_output=True)
+            await library.register_clip(
+                clip_id=clip_id, project_id=project_id, channel_id=job.get("channel_id"), abs_path=final,
+                thumbnail_path=thumb if os.path.exists(thumb) else None, start=suggestion["start"], end=suggestion["end"],
+                meta=meta, reason=suggestion.get("reason", ""), viral_score=suggestion.get("viral_score"),
+                face_count=clip.get("face_count"), layout_mode=clip.get("layout_mode"), caption_style=style if captions_on else "none",
+                strategy=strat.key)
+            notes = {"layout": clip.get("layout_mode"), "captions": style if captions_on else "off (little speech)" if style and style != "none" else "off",
+                     "hook_burned": hook_burned, "sfx": pol["sfx"], "dead_air_removed_s": pol["removed_s"], "encoder": pol["encoder"],
+                     "effects": pol.get("effects", []),
+                     "boundaries": [suggestion["start"], suggestion["end"]],
+                     "length_rule": f"reference {length:.0f}s" if strat.use_reference_length else f"moment-led {strat.length[0]}-{strat.length[1]}s"}
+            await library._exec(
+                "UPDATE clips SET audio_note = ?, sfx = ?, moment_score = ?, moment_type = ?, scores = ?, warnings = ?, edit_notes = ? WHERE id = ?",
+                (shorts.audio_note(transcript_segments, suggestion["start"], suggestion["end"]), ",".join(pol["sfx"]),
+                 suggestion.get("moment_score"), suggestion.get("moment_type"), json.dumps(suggestion.get("scores") or {}),
+                 json.dumps(strategies.source_warnings(title)), json.dumps(notes), clip_id))
 
-        await database.update_project_status(project_id, "done")
+        # ---- STEP 5: Clean up the (large) source; keep transcript + picks for re-runs ----
+        if file_path and os.path.exists(file_path) and os.path.commonpath([os.path.abspath(file_path), os.path.abspath(project_dir)]) == os.path.abspath(project_dir):
+            os.remove(file_path)
+        await library._exec("UPDATE projects SET status = 'done', finished_at = ? WHERE id = ?", (library.now(), project_id))
         await _broadcast(project_id, "done", 100, "Complete")
 
     except Exception as exc:
         import traceback
-        with open("error_trace.txt", "w") as f:
+        with open(os.path.join(project_dir, "error_trace.txt"), "w") as f:
             f.write(traceback.format_exc())
-            
         logger.exception("Pipeline failed for project %s", project_id)
-        await database.update_project_status(project_id, "error")
-        await _broadcast(
-            project_id, "error", 0, f"Pipeline error: {exc}"
-        )
+        await fail(f"Pipeline error: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -401,12 +507,8 @@ async def create_project(
     if not re.match(r"^(https?\:\/\/)?(www\.youtube\.com|youtu\.be)\/.+$", body.youtube_url):
         raise HTTPException(status_code=400, detail="Invalid YouTube URL")
 
-    result = await database.create_project(youtube_url=body.youtube_url)
-    project_id = result["project_id"]
-
-    # Fire-and-forget — runs after the response is sent
-    background_tasks.add_task(_run_pipeline, project_id, body.youtube_url)
-
+    # Every run goes through production's single queue, so manual jobs never run beside nightly ones.
+    project_id = await production.queue_job(body.youtube_url, None, "manual", None)
     return {"project_id": project_id, "status": "pending"}
 
 
@@ -433,7 +535,13 @@ async def delete_project(project_id: str):
     project = await database.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    if await library._rows(
+        """SELECT 1 FROM clips c LEFT JOIN publications pb ON pb.clip_id = c.id
+           WHERE c.project_id = ? AND (c.review_status = 'ready' OR pb.status IN ('uploaded','scheduled','published'))""",
+        (project_id,)):
+        raise HTTPException(status_code=409, detail="This project has clips marked ready or uploaded; it can't be deleted")
 
+    await library._exec("DELETE FROM publications WHERE clip_id IN (SELECT id FROM clips WHERE project_id = ?)", (project_id,))
     await database.delete_project(project_id)
 
     # Clean up files on disk
