@@ -140,6 +140,7 @@ async def db_flow():
     assert (await production.get_config())["last_run_date"] == ""
     # routes: a source channel's new clips get a publication row on each routed destination
     ch = await library.api_create_channel(library.ChannelIn(name="Kai Cenat", youtube_url="https://www.youtube.com/@kaicenat", output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'permission', usage_rights_evidence = 'test fixture' WHERE id = ?", (ch["id"],))  # rights gate
     await library.api_set_routes(ch["id"], library.RoutesIn(destination_ids=[b["id"]]))
     p2 = os.path.join(tmp, "c2.mp4"); open(p2, "w").close()
     await library.register_clip(clip_id="c2", project_id="p1", channel_id=ch["id"], abs_path=p2, thumbnail_path=None, start=0, end=60,

@@ -102,6 +102,7 @@ async def main():
     await library.init_schema()
     await library._exec("INSERT INTO projects (id, youtube_url, title, status) VALUES ('p1', 'https://www.youtube.com/watch?v=7mjhCbFi9Wk', 'Kai Cenat Plays GTA 6', 'done')")
     kai = await library.api_create_channel(library.ChannelIn(name="Kai Cenat", youtube_url="https://www.youtube.com/@kaicenat", output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'permission', usage_rights_evidence = 'test fixture' WHERE id = ?", (kai["id"],))  # rights gate
     okapi = await library.api_create_destination(library.DestinationIn(name="Okapi Gamer", slots="12:00,18:00", timezone="Asia/Kolkata"))
     chill = await library.api_create_destination(library.DestinationIn(name="Chilled Clips", strategy="chilled", timezone="Asia/Kolkata"))
     await library.api_set_routes(kai["id"], library.RoutesIn(destination_ids=[okapi["id"], chill["id"]]))

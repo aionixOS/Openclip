@@ -78,9 +78,14 @@ export interface Channel {
     exclude_filter: string;
     counts: Record<ClipStatus, number>;
     total_clips: number;
+    usage_rights: UsageRights;
+    usage_rights_evidence: string;
+    usage_rights_by: string;
+    usage_rights_at: string | null;
 }
 
-export type ChannelInput = Omit<Channel, "id" | "slug" | "counts" | "total_clips">;
+export type UsageRights = "none" | "permission" | "licensed" | "own";
+export type ChannelInput = Omit<Channel, "id" | "slug" | "counts" | "total_clips" | "usage_rights" | "usage_rights_evidence" | "usage_rights_by" | "usage_rights_at">;
 
 export interface Destination {
     id: string;
@@ -203,6 +208,8 @@ export const revealClip = (id: string) => req<{ path: string }>(`/api/library/cl
 export const listChannels = () => req<Channel[]>(`/api/channels`);
 export const createChannel = (body: ChannelInput) => req<Channel>(`/api/channels`, json("POST", body));
 export const updateChannel = (id: string, body: ChannelInput) => req<Channel>(`/api/channels/${id}`, json("PUT", body));
+export const setRights = (id: string, usage_rights: UsageRights, evidence: string) =>
+    req<Channel>(`/api/channels/${id}/rights`, json("PUT", { usage_rights, evidence }));
 
 export const listDestinations = () => req<Destination[]>(`/api/destinations`);
 export const createDestination = (name: string, url = "", slots = "12:00,18:00") => req<Destination>(`/api/destinations`, json("POST", { name, url, slots }));

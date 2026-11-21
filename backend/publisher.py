@@ -224,6 +224,11 @@ async def upload_one(pb: dict) -> None:
         await library._exec("UPDATE publications SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
                             ("no longer passes approval: " + "; ".join(library.approval_problems(clip) or ["not approved"]), library.now(), pb["id"]))
         return
+    ok, why = library.source_rights_ok(clip)
+    if not ok:  # also stops clips approved before the rights gate existed; nothing already on YouTube is touched here
+        await library._exec("UPDATE publications SET status = 'not_uploaded', scheduled_at = NULL, error = ?, updated_at = ? WHERE id = ?",
+                            (why, library.now(), pb["id"]))
+        return
     tz = pb["timezone"] or library.LOCAL_TZ
     future = pb["scheduled_at"] > (library.local_now(tz) + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")
     publish_at = publish_at_utc(pb["scheduled_at"], tz) if future else None

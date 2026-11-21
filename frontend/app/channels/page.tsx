@@ -6,7 +6,7 @@ import { Pencil, Plus, Radio, Trash2, X } from "lucide-react";
 import {
     Channel, ChannelInput, Destination, Route, listChannels, createChannel, updateChannel,
     listDestinations, createDestination, deleteDestination, updateDestination, listRoutes, setRoutes, STATUS_META, RouteFilters,
-    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination,
+    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, setRights, UsageRights,
 } from "@/lib/library";
 import { getCaptionStyles } from "@/lib/api";
 import { CaptionStyle } from "@/lib/types";
@@ -30,6 +30,42 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
         >
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? "left-[22px]" : "left-0.5"}`} />
         </button>
+    );
+}
+
+const RIGHTS_LABEL: Record<UsageRights, string> = { none: "No documented rights", permission: "Permission granted", licensed: "Licensed", own: "Our own content" };
+
+// Only a person records these (the backend accepts them from the signed-in UI alone). Credit is not permission:
+// without a status other than "none" plus evidence, clips of this creator can't be approved, scheduled or uploaded.
+function RightsEditor({ c, onSaved }: { c: Channel; onSaved: () => void }) {
+    const [open, setOpen] = useState(false);
+    const [rights, setR] = useState<UsageRights>(c.usage_rights);
+    const [evidence, setE] = useState(c.usage_rights_evidence);
+    const [err, setErr] = useState("");
+    const ok = c.usage_rights !== "none" && !!c.usage_rights_evidence;
+    const save = async (e: React.FormEvent) => {
+        e.preventDefault();
+        try { await setRights(c.id, rights, evidence); setOpen(false); setErr(""); onSaved(); } catch (x) { setErr((x as Error).message); }
+    };
+    return (
+        <div className="text-xs">
+            <div className="flex items-center gap-2">
+                <span className={ok ? "text-emerald-300" : "text-amber-300"}>● {RIGHTS_LABEL[c.usage_rights]}</span>
+                {ok && <span className="truncate text-slate-500" title={c.usage_rights_evidence}>{c.usage_rights_evidence}</span>}
+                <button type="button" onClick={() => setOpen(!open)} className="ml-auto text-slate-400 hover:text-white">{open ? "Cancel" : "Record rights"}</button>
+            </div>
+            {!ok && <p className="mt-1 text-slate-500">Clips of this creator can&apos;t be approved or published until usage rights are recorded.</p>}
+            {open && (
+                <form onSubmit={save} className="mt-2 flex flex-col gap-2">
+                    <select value={rights} onChange={(e) => setR(e.target.value as UsageRights)} className={inputCls} aria-label={`Usage rights for ${c.name}`}>
+                        {(Object.keys(RIGHTS_LABEL) as UsageRights[]).map((k) => <option key={k} value={k} className="bg-slate-900">{RIGHTS_LABEL[k]}</option>)}
+                    </select>
+                    <input value={evidence} onChange={(e) => setE(e.target.value)} placeholder="Link or note naming the document (required)" className={inputCls} aria-label={`Evidence of rights for ${c.name}`} />
+                    {err && <span className="text-rose-300">{err}</span>}
+                    <button type="submit" className={`${btnGhost} !py-1.5 text-xs`}>Save</button>
+                </form>
+            )}
+        </div>
     );
 }
 
@@ -258,6 +294,7 @@ export default function ChannelsPage() {
                             <dt className="text-slate-500">Per night</dt><dd className="text-slate-300">{c.max_videos_per_run} videos × {c.clips_per_video} clips</dd>
                             <dt className="text-slate-500">Output folder</dt><dd className="truncate font-mono text-slate-300" title={c.output_dir}>{c.output_dir}</dd>
                         </dl>
+                        <RightsEditor key={`${c.id}${c.usage_rights_at}`} c={c} onSaved={load} />
                     </div>
                 ))}
             </div>

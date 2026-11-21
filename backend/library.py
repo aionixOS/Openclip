@@ -15,7 +15,7 @@ import uuid
 from datetime import date, datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException  # type: ignore
+from fastapi import APIRouter, HTTPException, Request  # type: ignore
 from fastapi.responses import FileResponse  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
@@ -27,6 +27,7 @@ router = APIRouter()
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_LIBRARY_DIR = os.path.abspath(os.getenv("LIBRARY_DIR", os.path.join(ROOT, "library")))
 
+USAGE_RIGHTS = ("none", "permission", "licensed", "own")  # a source creator's documented permission for us to publish clips of their content
 REVIEW_STATUSES = ("generated", "ready", "rejected")
 PUBLICATION_STATUSES = ("not_uploaded", "uploaded", "scheduled", "published", "failed")
 JOB_DONE, JOB_ERROR = "done", "error"
@@ -80,6 +81,20 @@ def next_slot(slots: str, taken: set[str], after: datetime) -> str:
             if cand > after.strftime("%Y-%m-%d %H:%M") and cand not in taken:
                 return cand
         day = date.fromordinal(day.toordinal() + 1)
+
+
+def source_rights_ok(clip: dict) -> tuple[bool, str]:
+    """
+    The rights gate: a clip made from a creator's content may be approved, scheduled and uploaded only when the source
+    has documented usage rights (permission, licence or our own content) with evidence. Credit alone is not permission.
+    Used at approval, slot scheduling and just before every upload.
+    """
+    if not clip.get("channel_id"):
+        return False, "no source channel is recorded for this clip, so its usage rights are unknown"
+    rights = clip.get("source_rights") or "none"
+    if rights == "none" or not (clip.get("source_rights_evidence") or "").strip():
+        return False, f"no documented usage rights for {clip.get('channel_name') or 'the source channel'} (status: {rights}); record them on the Channels page"
+    return True, ""
 
 
 def approval_problems(clip: dict) -> list[str]:
@@ -197,7 +212,9 @@ async def init_schema() -> None:
             """
         )
         new_cols = {
-            "channels": ["copy_style TEXT NOT NULL DEFAULT ''", r"exclude_filter TEXT NOT NULL DEFAULT '\btrailer\b|\bteaser\b'"],
+            "channels": ["copy_style TEXT NOT NULL DEFAULT ''", r"exclude_filter TEXT NOT NULL DEFAULT '\btrailer\b|\bteaser\b'",
+                         "usage_rights TEXT NOT NULL DEFAULT 'none'", "usage_rights_evidence TEXT NOT NULL DEFAULT ''",
+                         "usage_rights_by TEXT NOT NULL DEFAULT ''", "usage_rights_at TEXT"],
             "destinations": ["slots TEXT NOT NULL DEFAULT '12:00,18:00'", "strategy TEXT NOT NULL DEFAULT 'streamer'",
                              f"timezone TEXT NOT NULL DEFAULT '{LOCAL_TZ}'", "yt_channel_id TEXT", "yt_channel_title TEXT",
                              "yt_refresh_expires_at TEXT"],  # set when Google limits the sign-in (app in Testing: 7 days); NULL = no expiry
@@ -338,6 +355,26 @@ async def api_update_channel(channel_id: str, body: ChannelIn):
     return await get_channel(channel_id)
 
 
+class RightsIn(BaseModel):
+    usage_rights: str
+    evidence: str = ""  # a URL or a note naming the document; required unless the status is "none"
+    by: str = ""        # the person recording it; defaults to the calling principal
+
+
+@router.put("/api/channels/{channel_id}/rights")
+async def api_set_rights(channel_id: str, body: RightsIn, request: Request):
+    """Record whether we may publish clips of this creator. Only the ui principal can call this (see security.POLICY)."""
+    if not await get_channel(channel_id):
+        raise HTTPException(404, "Channel not found")
+    if body.usage_rights not in USAGE_RIGHTS:
+        raise HTTPException(400, f"usage_rights must be one of {USAGE_RIGHTS}")
+    if body.usage_rights != "none" and not body.evidence.strip():
+        raise HTTPException(400, "Evidence (a URL or a note naming the document) is required")
+    await _exec("UPDATE channels SET usage_rights=?, usage_rights_evidence=?, usage_rights_by=?, usage_rights_at=? WHERE id=?",
+                (body.usage_rights, body.evidence.strip(), body.by.strip() or request.scope.get("oc_principal") or "", now(), channel_id))
+    return await get_channel(channel_id)
+
+
 class RouteFilter(BaseModel):
     include: Optional[str] = None  # None = the channel's title filter
     exclude: str = ""
@@ -455,7 +492,7 @@ async def api_delete_destination(dest_id: str):
 async def _clip_rows(where: str = "", params: tuple = ()) -> list[dict]:
     clips = await _rows(
         f"""SELECT c.*, p.title AS source_title, p.youtube_url AS source_url, p.video_id, p.kind AS source_kind,
-                   ch.name AS channel_name
+                   ch.name AS channel_name, ch.usage_rights AS source_rights, ch.usage_rights_evidence AS source_rights_evidence
             FROM clips c JOIN projects p ON p.id = c.project_id LEFT JOIN channels ch ON ch.id = c.channel_id
             {where} ORDER BY c.created_at DESC""",
         params,
@@ -533,8 +570,12 @@ async def api_patch_clip(clip_id: str, body: ClipPatch):
     if body.risk_ack is not None:
         await _exec("UPDATE clips SET risk_ack = ?, updated_at = ? WHERE id = ?", (int(body.risk_ack), now(), clip_id))
     if body.review_status == "ready":
-        if problems := approval_problems(await get_library_clip(clip_id)):
+        clip = await get_library_clip(clip_id)
+        if problems := approval_problems(clip):
             raise HTTPException(400, "Can't approve: " + "; ".join(problems))
+        ok, why = source_rights_ok(clip)
+        if not ok:
+            raise HTTPException(409, "Can't approve: " + why)
     sets, params = [], []
     for field, col, val in (("review_status", "review_status", body.review_status), ("title", "title", body.title),
                             ("description", "description", body.description)):
@@ -564,6 +605,8 @@ async def _apply_review(clip_id: str, review_status: str) -> None:
     if review_status == "ready":
         pubs = await _rows("""SELECT pb.id, d.slots, d.timezone, d.id AS did FROM publications pb JOIN destinations d ON d.id = pb.destination_id
                               WHERE pb.clip_id = ? AND pb.status = 'not_uploaded'""", (clip_id,))
+        if not source_rights_ok(await get_library_clip(clip_id))[0]:
+            pubs = []  # rights gate: no slot without documented usage rights
         for pb in pubs:
             taken = {r["scheduled_at"] for r in await _rows(
                 "SELECT scheduled_at FROM publications WHERE destination_id = ? AND scheduled_at IS NOT NULL", (pb["did"],))}
@@ -585,9 +628,11 @@ async def api_bulk_status(body: BulkStatus):
         raise HTTPException(400, f"review_status must be one of {REVIEW_STATUSES}")
     skipped = {}
     for cid in body.clip_ids:
-        if body.review_status == "ready" and (problems := approval_problems(await get_library_clip(cid))):
-            skipped[cid] = problems
-            continue
+        if body.review_status == "ready":
+            clip = await get_library_clip(cid)
+            if problems := approval_problems(clip) or ([] if (r := source_rights_ok(clip))[0] else [r[1]]):
+                skipped[cid] = problems
+                continue
         await _exec("UPDATE clips SET review_status = ?, updated_at = ? WHERE id = ?", (body.review_status, now(), cid))
         await _apply_review(cid, body.review_status)
     return {"updated": len(body.clip_ids) - len(skipped), "skipped": skipped}
