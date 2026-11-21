@@ -54,7 +54,7 @@ if ($devScript -match '-p\s+(\d+)') { $frontendPort = [int]$Matches[1] }
 # ------------------------------------------
 Write-Host "Starting backend server..."
 $backend = Start-Process -FilePath $venvPython `
-    -ArgumentList '-m', 'uvicorn', 'api:app', '--reload', '--port', '8000' `
+    -ArgumentList '-m', 'uvicorn', 'api:app', '--reload', '--host', '127.0.0.1', '--port', '8000' `
     -WorkingDirectory (Join-Path $PSScriptRoot 'backend') `
     -NoNewWindow -PassThru
 
