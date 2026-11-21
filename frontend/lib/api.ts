@@ -10,13 +10,20 @@ function getBaseUrl(): string {
     return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 }
 
+// Every backend call carries the login cookie and the CSRF header the backend requires on cookie-authenticated requests.
+export function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set('X-OpenClip-CSRF', '1');
+    return fetch(url, { ...init, credentials: 'include', headers });
+}
+
 export function getApiBaseUrl(): string {
     return getBaseUrl();
 }
 
 export const getProjects = async (): Promise<Project[]> => {
     try {
-        const res = await fetch(`${getBaseUrl()}/api/projects`, { cache: 'no-store' });
+        const res = await apiFetch(`${getBaseUrl()}/api/projects`, { cache: 'no-store' });
         if (!res.ok) return [];
         return res.json();
     } catch {
@@ -26,13 +33,13 @@ export const getProjects = async (): Promise<Project[]> => {
 };
 
 export const getProject = async (id: string): Promise<Project & { clips: Clip[] }> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects/${id}`, { cache: 'no-store' });
+    const res = await apiFetch(`${getBaseUrl()}/api/projects/${id}`, { cache: 'no-store' });
     if (!res.ok) throw new Error("Project not found");
     return res.json();
 };
 
 export const createProject = async (youtube_url: string): Promise<{ project_id: string }> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/projects`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json'
@@ -44,7 +51,7 @@ export const createProject = async (youtube_url: string): Promise<{ project_id: 
 };
 
 export const deleteProject = async (id: string): Promise<void> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects/${id}`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/projects/${id}`, {
         method: 'DELETE'
     });
     if (!res.ok) throw new Error("Failed to delete project");
@@ -52,7 +59,7 @@ export const deleteProject = async (id: string): Promise<void> => {
 
 export async function getSettings(): Promise<Settings> {
     try {
-        const res = await fetch(`${getBaseUrl()}/api/settings`);
+        const res = await apiFetch(`${getBaseUrl()}/api/settings`);
         if (!res.ok) {
             // Return default settings if backend returns error
             return {
@@ -79,7 +86,7 @@ export async function getSettings(): Promise<Settings> {
 export async function saveSettings(
     settings: Partial<Settings> & { llm_api_key?: string }
 ): Promise<void> {
-    const res = await fetch(`${getBaseUrl()}/api/settings`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings)
@@ -89,7 +96,7 @@ export async function saveSettings(
 
 export async function getCaptionStyles(): Promise<CaptionStyle[]> {
     try {
-        const res = await fetch(`${getBaseUrl()}/api/caption-styles`);
+        const res = await apiFetch(`${getBaseUrl()}/api/caption-styles`);
         if (res.ok) return res.json();
     } catch {
     }

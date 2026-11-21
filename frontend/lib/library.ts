@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "./api";
+import { apiFetch, getApiBaseUrl } from "./api";
 
 export type ReviewStatus = "generated" | "ready" | "rejected";
 export type PublicationStatus = "not_uploaded" | "uploaded" | "scheduled" | "published" | "failed";
@@ -106,7 +106,7 @@ export interface StrategyInfo {
 
 export interface PublisherStatus {
     client_configured: boolean;
-    client_path: string;
+    configured: boolean;
     redirect_uri: string;
     destinations: { id: string; name: string; connected: boolean; yt_channel_title: string | null; yt_refresh_expires_at: string | null }[];
 }
@@ -166,7 +166,7 @@ export interface Dashboard {
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    const res = await apiFetch(`${getApiBaseUrl()}${path}`, {
         cache: "no-store",
         ...init,
         headers: init?.body ? { "Content-Type": "application/json", ...init?.headers } : init?.headers,

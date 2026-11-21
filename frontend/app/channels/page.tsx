@@ -267,7 +267,7 @@ export default function ChannelsPage() {
             {notice && <p role="status" className="mb-3 rounded-xl bg-emerald-500/10 px-4 py-2 text-sm text-emerald-200 ring-1 ring-inset ring-emerald-400/20">{notice}</p>}
             {pub && !pub.client_configured && (
                 <div className="mb-3 rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-100 ring-1 ring-inset ring-amber-400/20">
-                    Auto-upload needs a Google OAuth client. Save it as <code className="font-mono text-xs">{pub.client_path}</code>, then press Connect YouTube on each channel.
+                    Auto-upload needs a Google OAuth client. Save it as <code className="font-mono text-xs">secrets/client_secret.json</code>, then press Connect YouTube on each channel.
                     Authorized redirect URI: <code className="font-mono text-xs">{pub.redirect_uri}</code>
                 </div>
             )}

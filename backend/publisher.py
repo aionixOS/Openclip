@@ -27,8 +27,10 @@ import json
 import logging
 import os
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from typing import Optional
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException  # type: ignore
@@ -40,7 +42,7 @@ import library  # type: ignore
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-SECRETS = os.path.join(library.ROOT, "secrets")
+SECRETS = os.getenv("OPENCLIP_SECRETS_DIR") or os.path.join(library.ROOT, "secrets")  # tests point this at a temp dir
 CLIENT_FILE = os.path.join(SECRETS, "client_secret.json")
 SCOPES = ["https://www.googleapis.com/auth/youtube"]  # upload + list + update (needed to revoke/verify)
 REDIRECT = os.getenv("OAUTH_REDIRECT", "http://127.0.0.1:8000/api/oauth/callback")
@@ -49,7 +51,8 @@ MAX_ATTEMPTS = 5
 TICK_SECONDS = 60
 CATEGORY_GAMING = "20"
 
-_flows: dict[str, tuple[str, object]] = {}  # oauth state -> (destination id, Flow)
+_flows: dict[str, tuple[str, object, float]] = {}  # oauth state -> (destination id, Flow, created at)
+FLOW_TTL = 15 * 60
 _wake = asyncio.Event()
 service_factory = None  # tests inject a fake: service_factory(dest_id) -> youtube client
 
@@ -368,7 +371,7 @@ async def api_status():
     dests = await library._rows("SELECT id, name, yt_channel_title, yt_channel_id, yt_refresh_expires_at FROM destinations ORDER BY name")
     for d in dests:
         d["connected"] = os.path.exists(token_path(d["id"]))
-    return {"client_configured": os.path.exists(CLIENT_FILE), "client_path": CLIENT_FILE, "redirect_uri": REDIRECT, "destinations": dests}
+    return {"client_configured": os.path.exists(CLIENT_FILE), "configured": os.path.exists(CLIENT_FILE), "redirect_uri": REDIRECT, "destinations": dests}
 
 
 @router.get("/api/destinations/{dest_id}/connect")
@@ -376,19 +379,24 @@ async def api_connect(dest_id: str):
     if not await library._rows("SELECT 1 FROM destinations WHERE id = ?", (dest_id,)):
         raise HTTPException(404, "Destination not found")
     if not os.path.exists(CLIENT_FILE):
-        raise HTTPException(400, f"Put your Google OAuth client file at {CLIENT_FILE} first")
+        raise HTTPException(400, "Put your Google OAuth client file at secrets/client_secret.json first")
     from google_auth_oauthlib.flow import Flow  # type: ignore
     flow = Flow.from_client_secrets_file(CLIENT_FILE, scopes=SCOPES, redirect_uri=REDIRECT, autogenerate_code_verifier=True)
     url, state = flow.authorization_url(access_type="offline", prompt="consent select_account", include_granted_scopes="true")
-    _flows[state] = (dest_id, flow)
+    cutoff = time.time() - FLOW_TTL
+    for k in [k for k, v in _flows.items() if v[2] < cutoff]:
+        del _flows[k]
+    _flows[state] = (dest_id, flow, time.time())
     return RedirectResponse(url)
 
 
 @router.get("/api/oauth/callback")
 async def api_oauth_callback(state: str = "", code: str = "", error: str = ""):
     if error or state not in _flows:
-        return RedirectResponse(f"{UI}/channels?youtube_error={error or 'expired'}")
-    dest_id, flow = _flows.pop(state)
+        return RedirectResponse(f"{UI}/channels?{urlencode({'youtube_error': error or 'expired'})}")
+    dest_id, flow, created = _flows.pop(state)
+    if time.time() - created > FLOW_TTL:
+        return RedirectResponse(f"{UI}/channels?youtube_error=expired")
     try:
         await asyncio.to_thread(flow.fetch_token, code=code)  # type: ignore[attr-defined]
         _write_token(dest_id, flow.credentials.to_json())  # type: ignore[attr-defined]
@@ -402,9 +410,9 @@ async def api_oauth_callback(state: str = "", code: str = "", error: str = ""):
                                 (items[0]["id"], items[0]["snippet"]["title"], dest_id))
     except Exception as e:
         logger.exception("OAuth callback failed")
-        return RedirectResponse(f"{UI}/channels?youtube_error={type(e).__name__}")
+        return RedirectResponse(f"{UI}/channels?{urlencode({'youtube_error': type(e).__name__})}")
     wake()
-    return RedirectResponse(f"{UI}/channels?connected={dest_id}")
+    return RedirectResponse(f"{UI}/channels?{urlencode({'connected': dest_id})}")
 
 
 @router.post("/api/destinations/{dest_id}/disconnect")

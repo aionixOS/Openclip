@@ -32,12 +32,14 @@ import logging
 from typing import Optional
 
 from fastapi import (  # type: ignore
+    Depends,
     FastAPI,
     WebSocket,
     WebSocketDisconnect,
     HTTPException,
     BackgroundTasks,
 )
+from fastapi.responses import RedirectResponse  # type: ignore
 from fastapi.staticfiles import StaticFiles  # type: ignore
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from pydantic import BaseModel  # type: ignore
@@ -66,6 +68,7 @@ import copywriter  # type: ignore
 import shorts  # type: ignore
 import strategies  # type: ignore
 import publisher  # type: ignore
+import security  # type: ignore
 import render  # type: ignore
 import effects  # type: ignore
 import json
@@ -75,60 +78,36 @@ import subprocess
 
 import logging
 
-logging.basicConfig(
-    level=logging.DEBUG,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.StreamHandler()
-    ]
-)
+security.setup_logging()  # INFO, secrets redacted from every message and from uvicorn's access/error logs
 logger = logging.getLogger(__name__)
-# DEBUG from these grows the log without bound; the Google auth libraries log OAuth tokens at DEBUG
+# these libraries are chatty even at INFO; google*/oauthlib are also dropped below WARNING by security.RedactTokens
 for _noisy in ("aiosqlite", "httpcore", "httpx", "multipart", "requests_oauthlib", "oauthlib", "google_auth_oauthlib",
                "googleapiclient", "google.auth", "urllib3"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
-
-
-class _RedactOAuthQuery(logging.Filter):
-    """uvicorn's access log prints full URLs; the OAuth callback's code/state must never reach the log."""
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple):
-            record.args = tuple(re.sub(r"\b(code|state|iss|scope)=[^&\s]*", r"\1=[REDACTED]", a) if isinstance(a, str) and "oauth" in a else a
-                                for a in record.args)
-        return True
-
-
-logging.getLogger("uvicorn.access").addFilter(_RedactOAuthQuery())
 
 # ---------------------------------------------------------------------------
 # App setup
 # ---------------------------------------------------------------------------
 
+_docs = os.getenv("OPENCLIP_DOCS") == "1"
 app = FastAPI(
     title="OpenClip API",
     description="Local-first video clipping engine by AIONIX",
     version="0.1.0",
+    docs_url="/docs" if _docs else None,
+    redoc_url="/redoc" if _docs else None,
+    openapi_url="/openapi.json" if _docs else None,
+    dependencies=[Depends(security.require_guard)],
 )
 
-# Allow the Next.js frontend dev server
-_allowed_origins = [
-    "http://localhost:3000",
-    "http://localhost:3300",  # UI since 2026-11-20 (Langfuse in Docker holds 3000)
-    "http://127.0.0.1:3300",
-    "http://localhost:5000",
-    "http://localhost:5001",  # dev frontend (points at the dev backend on 8001)
-]
-_replit_domain = os.environ.get("REPLIT_DEV_DOMAIN")
-if _replit_domain:
-    _allowed_origins.append(f"https://{_replit_domain}")
-
+# Added first = innermost: CORS stays outside the guard so refusals still carry CORS headers and preflights never reach it
+app.add_middleware(security.GuardMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_allowed_origins,
-    allow_origin_regex=r"https://.*\.replit\.dev",
+    allow_origins=security.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-OpenClip-CSRF", "Authorization"],
 )
 
 # Base directory for all temporary video / clip files
@@ -178,6 +157,7 @@ async def _broadcast(project_id: str, stage: str, percent: float, message: str) 
 @app.on_event("startup")
 async def on_startup() -> None:
     """Ensure the SQLite tables exist when the server starts."""
+    security.ensure_tokens()
     await database.init_db()
     await library.init_schema()
     os.makedirs(TMP_DIR, exist_ok=True)
@@ -489,6 +469,20 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Login: the ui token becomes an HttpOnly cookie (open.sh / oc_token.py show-login-url print the link)
+# ---------------------------------------------------------------------------
+
+@app.get("/auth/login")
+async def auth_login(t: str = ""):
+    ui_token = security.read_tokens().get("ui", "")
+    if not t or not ui_token or security.match_token(t, {"ui": ui_token}) != "ui":
+        raise HTTPException(status_code=401, detail="Invalid login token")
+    resp = RedirectResponse(security.UI_URL, status_code=303)
+    resp.set_cookie(security.COOKIE, ui_token, httponly=True, samesite="strict", path="/", max_age=30 * 86400)
+    return resp
+
+
+# ---------------------------------------------------------------------------
 # REST routes — Projects
 # ---------------------------------------------------------------------------
 
@@ -633,6 +627,9 @@ async def websocket_progress(websocket: WebSocket, project_id: str):
 
     The connection stays open until the client disconnects.
     """
+    if not await database.get_project(project_id):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
 
     # Register this socket
@@ -658,4 +655,9 @@ async def websocket_progress(websocket: WebSocket, project_id: str):
 
 if __name__ == "__main__":
     import uvicorn  # type: ignore
-    uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)
+    host = os.getenv("OPENCLIP_HOST", "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        if os.getenv("OPENCLIP_ALLOW_REMOTE") != "1":
+            raise SystemExit(f"Refusing to bind {host}: set OPENCLIP_ALLOW_REMOTE=1 to expose OpenClip beyond this machine")
+        print(f"WARNING: OpenClip is listening on {host}; anyone who can reach it and holds a token can use it")
+    uvicorn.run("api:app", host=host, port=8000, reload=True)
