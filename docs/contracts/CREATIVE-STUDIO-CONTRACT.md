@@ -74,7 +74,7 @@ Notes on the fields:
 
 Rules:
 
-- **`rights` is copied verbatim from the export sidecar.** Creative Studio refuses to send a manifest unless `assertPublishable(rights)` passes, and OpenClip checks it again (defence in depth).
+- **`rights` is the export sidecar's `rights` block** (`publishable`, `commercial`, `reasons`, `assets`; each row also carries its `asset`) copied verbatim. Creative Studio then adds `attribution` and `syntheticMedia` when it builds the manifest (Phase 2); the sidecar does not carry them today. Creative Studio refuses to send a manifest unless `assertPublishable(rights)` passes, and OpenClip checks it again (defence in depth).
   - `publishable: false` means refused (422).
   - `commercial: false` is refused for any destination marked `monetised`.
 - **`attribution` lines are appended to the platform description or caption** by OpenClip. A person cannot remove them at approval time while the asset needs them.
@@ -138,11 +138,11 @@ There is exactly one required human step: **Approve to publish, in OpenClip.**
 |---|---|---|---|
 | `ui` (a person in the browser) | server-side session cookie `oc_session` (a random id; only its sha256 is stored; 30 days; HttpOnly, SameSite=Strict), started by a one-time login link (5-minute nonce, minted by `open.sh`). Writes made with the cookie also need an allowed `Origin` and `X-OpenClip-CSRF: 1`. The ui token itself is accepted only as a Bearer token, for scripts. | everything, including approve, connect and disconnect accounts, settings, production run, recording source rights | — |
 | `creative-studio` (inter-app) | Bearer token (32 random bytes), stored in the macOS Keychain on the Creative Studio side | `POST /api/v1/ingest`, `GET /api/v1/assets/*` | approve, accounts, settings, library edits, the creator-clip pipeline |
-| `mcp` (agent) | Bearer token, separate | read library and status, ingest, preview a schedule | approve, accounts, settings, rights fields |
+| `mcp` (agent) | Bearer token, separate | read library and status, `GET /api/v1/assets/*`, preview a schedule | approve, accounts, settings, rights fields |
 
 - Tokens are stored as files with mode 0600 in OpenClip's `secrets/` directory (mode 0700) and compared in constant time.
 - They are never logged. The access log redacts `Authorization` and `t=`/`code=` query parameters.
-- Rotation: `openclip token rotate <principal>`.
+- Rotation: `backend/oc_token.py rotate <principal>` (live at once, no restart).
 
 ## 8. Failure handling
 
@@ -160,4 +160,4 @@ There is exactly one required human step: **Approve to publish, in OpenClip.**
 
 - Creative Studio deliveries create OpenClip assets of kind `original` and may only target destinations that allow `original`.
 - OpenClip's existing creator-clip pipeline (projects from YouTube URLs) keeps its own path.
-- **Its automatic scheduling and publishing needs documented usage rights per source** (to be designed with the user in OpenClip Phase 1; credit is not permission).
+- **Its automatic scheduling and publishing needs documented usage rights per source** (credit is not permission). Built in OpenClip Phase 1: each channel has `usage_rights` (`none` | `permission` | `licensed` | `own`) with evidence, set only by `ui` through `PUT /api/channels/{id}/rights`. The gate holds at approval, slot scheduling, `sync_schedules` and just before every upload. A clip with no source channel is refused until the user decides how to record its rights.
