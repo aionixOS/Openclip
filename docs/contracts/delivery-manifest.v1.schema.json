@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "creative-studio/openclip/delivery-manifest.v1",
+  "title": "Creative Studio to OpenClip delivery manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "contentId", "source", "file", "copy", "rights", "targets"],
+  "$defs": {
+    "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "absPath": { "type": "string", "pattern": "^/", "maxLength": 1024 },
+    "use": { "enum": ["analysis", "transcript", "quote", "footage", "music", "commercial", "publish"] }
+  },
+  "properties": {
+    "v": { "const": 1 },
+    "contentId": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["app", "projectUid", "project", "doc", "docVersion", "docSha256"],
+      "properties": {
+        "app": { "const": "creative-studio" },
+        "appVersion": { "type": "string", "maxLength": 64 },
+        "projectUid": { "type": "string", "format": "uuid" },
+        "project": { "type": "string", "maxLength": 100 },
+        "doc": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$" },
+        "docVersion": { "type": "integer", "minimum": 1 },
+        "docSha256": { "$ref": "#/$defs/hex64" },
+        "exportJson": { "$ref": "#/$defs/absPath" }
+      }
+    },
+    "file": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "sha256", "bytes", "durationS", "width", "height", "fps"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absPath" },
+        "sha256": { "$ref": "#/$defs/hex64" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "durationS": { "type": "number", "exclusiveMinimum": 0 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "fps": { "type": "number", "exclusiveMinimum": 0 },
+        "lufs": { "type": ["number", "null"] },
+        "truePeak": { "type": ["number", "null"] }
+      }
+    },
+    "thumbnail": {
+      "type": ["object", "null"], "additionalProperties": false, "required": ["path", "sha256"],
+      "properties": { "path": { "$ref": "#/$defs/absPath" }, "sha256": { "$ref": "#/$defs/hex64" } }
+    },
+    "copy": {
+      "type": "object", "additionalProperties": false, "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "caption": { "type": "string", "maxLength": 2200 },
+        "hashtags": { "type": "array", "maxItems": 30, "items": { "type": "string", "pattern": "^#[^\\s#]{1,100}$" } },
+        "tags": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 100 } },
+        "hook": { "type": "string", "maxLength": 200 },
+        "hookFormula": { "type": ["string", "null"], "maxLength": 60 }
+      }
+    },
+    "rights": {
+      "type": "object", "additionalProperties": false,
+      "required": ["publishable", "commercial", "reasons", "assets", "attribution", "syntheticMedia"],
+      "properties": {
+        "publishable": { "type": "boolean" },
+        "commercial": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string", "maxLength": 500 } },
+        "assets": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["use", "verdict", "source"],
+            "properties": {
+              "use": { "$ref": "#/$defs/use" },
+              "verdict": { "enum": ["permitted", "forbidden", "unknown"] },
+              "source": { "enum": ["reference", "generated", "none", "unreadable-record"] },
+              "refId": { "type": "string" },
+              "rights": { "type": "string" },
+              "licence": { "type": ["string", "null"] },
+              "holder": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "attribution": { "type": "array", "items": { "type": "string", "maxLength": 500 } },
+        "syntheticMedia": { "type": "boolean" }
+      }
+    },
+    "targets": {
+      "type": "array", "minItems": 1, "maxItems": 10,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["destinationId", "privacy"],
+        "properties": {
+          "destinationId": { "type": "string", "maxLength": 64 },
+          "privacy": { "enum": ["private", "unlisted", "public"] },
+          "publishAt": { "type": ["string", "null"], "format": "date-time" }
+        }
+      }
+    }
+  }
+}
