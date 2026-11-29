@@ -91,6 +91,13 @@ class FakeYT:
     def set(self, videoId, media_body):
         return Exec(lambda: self.thumbs.append(videoId))
 
+    def update(self, part, body):
+        def go():
+            v = self.videos_db[body["id"]]
+            v["snippet"], v["status"] = body["snippet"], {**v["status"], **body["status"]}
+            return v
+        return Exec(go)
+
 
 yt = FakeYT()
 factory = lambda dest_id: yt
@@ -208,7 +215,8 @@ assert stored() == []
 
 # --- 409: bytes don't match contentId / file.sha256
 assert post(manifest(file__sha256="b" * 64)).status_code == 409  # contentId != file.sha256
-assert post(manifest(sha="c" * 64, file__bytes=300_000)).status_code == 409  # both say c..., the bytes say otherwise
+r = post(manifest(sha="c" * 64, file__bytes=300_000))  # both say c..., the bytes say otherwise
+assert r.status_code == 409 and VSHA not in r.text  # never tells the caller the real digest of a local file
 assert post(manifest(file__bytes=12)).status_code == 409  # size differs from the manifest
 assert stored() == [] and not run(library._rows("SELECT 1 FROM original_assets"))
 
@@ -385,6 +393,26 @@ yt.videos_db["vid002"]["status"]["privacyStatus"] = "unlisted"  # fixed by hand 
 assert client.post(f"/api/originals/{P2}/approve", headers=browser).status_code == 200
 run(originals.run_due(factory))
 assert inserts() == 2 and pub_row(P2)["status"] == "published" and pub_row(P2)["platform_video_id"] == "vid002"
+assert yt.videos_db["vid002"]["snippet"]["description"] == ATTRIB and yt.videos_db["vid002"]["snippet"]["tags"] == ["cs" + V2SHA[:10]]  # adopted video gets the approved copy
+
+# --- an ingest killed mid-copy leaves a 'received' asset with no file: a re-POST ingests it again
+V3, V3SHA = write("essay3.mp4", os.urandom(100_000))
+run(library._exec("INSERT INTO original_assets (id, content_id, status, manifest, created_at, updated_at) VALUES ('stale', ?, 'received', '{}', 'x', 'x')",
+                  (f"sha256:{V3SHA}",)))
+r = post(manifest(path=V3, sha=V3SHA))
+assert r.status_code == 201 and r.json()["assetId"] != "stale" and r.json()["status"] == "ready_for_approval", r.text
+P3 = r.json()["publications"][0]["publicationId"]
+
+# --- the uploader re-reads each row: an edit made while an earlier row was uploading is not uploaded from the old snapshot
+assert client.post(f"/api/originals/{P3}/approve", headers=browser).status_code == 200
+snapshot = run(library._rows(originals._SELECT + " WHERE op.id = ?", (P3,)))[0]
+assert client.put(f"/api/originals/{P3}", json={"title": "Edited meanwhile"}, headers=browser).status_code == 200
+run(originals.upload_one(snapshot, factory))
+assert inserts() == 2 and pub_row(P3)["status"] == "awaiting_approval" and pub_row(P3)["title"] == "Edited meanwhile"
+# and an edit can't reopen a row the uploader has claimed
+run(library._exec("UPDATE original_publications SET status = 'uploading' WHERE id = ?", (P3,)))
+assert client.put(f"/api/originals/{P3}", json={"title": "too late"}, headers=browser).status_code == 409
+assert pub_row(P3)["status"] == "uploading" and pub_row(P3)["title"] == "Edited meanwhile"
 
 # --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
 import inspect  # noqa: E402
