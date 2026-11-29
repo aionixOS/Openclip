@@ -39,6 +39,8 @@ PLATFORM = "youtube"
 CATEGORY = "27"  # Education: the essays. The manifest carries no category; per-destination field when a channel needs another
 PRIVACY = ("private", "unlisted", "public")
 EDITABLE = ("awaiting_approval", "approved", "failed_retryable", "failed_terminal")
+DUE = ("approved", "failed_retryable", "uploading")  # 'uploading' when picked up = a run that crashed mid-way
+_IN = lambda statuses: "(" + ",".join(f"'{s}'" for s in statuses) + ")"  # constants only, never request data
 _wake = asyncio.Event()
 
 
@@ -258,9 +260,14 @@ class CopyIn(BaseModel):
     publish_at: Optional[str] = None
 
 
-async def _reopen(pub_id: str, why: Optional[str]) -> None:
-    await library._exec("""UPDATE original_publications SET status = 'awaiting_approval', approval_hash = NULL, approved_by = NULL,
-                           approved_at = NULL, upload_state = '', error = ?, updated_at = ? WHERE id = ?""", (why, library.now(), pub_id))
+_REOPEN = """status = 'awaiting_approval', approval_hash = NULL, approved_by = NULL, approved_at = NULL, upload_state = '',
+              attempts = 0, next_attempt_at = NULL"""
+
+
+async def _reopen(pub_id: str, why: str) -> None:
+    """The uploader found a change or a lost permission: back to a person (only while the row is still the uploader's to take)."""
+    await library._exec(f"UPDATE original_publications SET {_REOPEN}, error = ?, updated_at = ? WHERE id = ? AND status IN {_IN(DUE)}",
+                        (why, library.now(), pub_id))
 
 
 @router.put("/api/originals/{pub_id}")
@@ -279,13 +286,16 @@ async def api_edit(pub_id: str, body: CopyIn):
         raise HTTPException(400, "tags: at most 50, each up to 100 characters")
     if not body.title.strip() or len(body.title.strip()) > 100 or len(body.description) > 5000 or len(body.caption) > 2200:
         raise HTTPException(400, "title 1-100, description up to 5000, caption up to 2200 characters")
-    await library._exec(
-        """UPDATE original_publications SET title = ?, description = ?, caption = ?, hashtags = ?, tags = ?, privacy = ?, publish_at = ?,
-           attempts = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ?""",
+    stamp = library.now()
+    await library._exec(  # one conditional write: an upload that claimed the row in the meantime wins, and the edit is refused below
+        f"""UPDATE original_publications SET title = ?, description = ?, caption = ?, hashtags = ?, tags = ?, privacy = ?, publish_at = ?,
+            {_REOPEN}, error = NULL, updated_at = ? WHERE id = ? AND status IN {_IN(EDITABLE)}""",
         (body.title.strip(), body.description, body.caption, json.dumps(hashtags), json.dumps(tags), body.privacy, to_utc(body.publish_at),
-         library.now(), pub_id))
-    await _reopen(pub_id, None)
-    return view(await _pub(pub_id))
+         stamp, pub_id))
+    p = await _pub(pub_id)
+    if p["status"] != "awaiting_approval" or p["updated_at"] != stamp:
+        raise HTTPException(409, f"Can't edit a publication that is {p['status']}")
+    return view(p)
 
 
 @router.post("/api/originals/{pub_id}/approve")
@@ -356,7 +366,10 @@ async def _fail_or_retry(p: dict, e: Exception) -> None:
                         (status, msg, attempts, nxt, library.now(), p["id"]))
 
 
-async def upload_one(p: dict, yt_factory: Callable) -> None:
+async def upload_one(snapshot: dict, yt_factory: Callable) -> None:
+    p = await _pub(snapshot["id"])  # the snapshot may be minutes old (earlier uploads in this run): decide on the row as it is now
+    if p["status"] not in DUE:
+        return
     rights = json.loads(p["manifest"])["rights"]
     if not p["approval_hash"] or p["approval_hash"] != approval_hash(p):
         await _reopen(p["id"], "Changed since it was approved: approve it again")
@@ -364,21 +377,26 @@ async def upload_one(p: dict, yt_factory: Callable) -> None:
     if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]):
         await _reopen(p["id"], "Not uploaded: " + "; ".join(problems))
         return
-    await library._exec("UPDATE original_publications SET status = 'uploading', upload_state = 'uploading', updated_at = ? WHERE id = ?",
-                        (library.now(), p["id"]))
+    await library._exec(f"""UPDATE original_publications SET status = 'uploading', upload_state = 'uploading', updated_at = ?
+                            WHERE id = ? AND approval_hash = ? AND status IN {_IN(DUE)}""", (library.now(), p["id"], p["approval_hash"]))
+    p = await _pub(p["id"])  # claimed: edits are refused from here on (uploading isn't editable)
+    if p["status"] != "uploading" or p["approval_hash"] != approval_hash(p):
+        return
     note = None
     try:
         yt = await asyncio.to_thread(yt_factory, p["destination_id"])
+        body = original_body(p, rights)
         vid = await asyncio.to_thread(find_marked, yt, marker(p["content_id"]))  # always: an earlier attempt may be on the channel
-        if vid:
+        if vid:  # adopt it, and make it carry what was approved this time
             logger.info("Adopting existing upload %s for original %s (no duplicate upload)", vid, p["content_id"][:19])
+            await asyncio.to_thread(lambda: yt.videos().update(part="snippet,status", body={"id": vid, **body}).execute())
         else:
-            vid = await asyncio.to_thread(publisher.upload_video, yt, p["path"], original_body(p, rights), p["id"])
-            if p["thumbnail_path"]:
-                try:
-                    await asyncio.to_thread(set_thumbnail, yt, vid, p["thumbnail_path"])
-                except Exception as e:  # the video is up; say so rather than upload it again
-                    note = f"thumbnail not set: {publisher.classify_error(e)[1]}"
+            vid = await asyncio.to_thread(publisher.upload_video, yt, p["path"], body, p["id"])
+        if p["thumbnail_path"]:
+            try:
+                await asyncio.to_thread(set_thumbnail, yt, vid, p["thumbnail_path"])
+            except Exception as e:  # the video is up; say so rather than upload it again
+                note = f"thumbnail not set: {publisher.classify_error(e)[1]}"
         st = await asyncio.to_thread(publisher.verify, yt, vid, None)
     except Exception as e:
         await _fail_or_retry(p, e)
@@ -398,7 +416,7 @@ async def upload_one(p: dict, yt_factory: Callable) -> None:
 
 async def run_due(yt_factory: Callable, connected: Callable[[str], bool] = lambda dest_id: True) -> None:
     """Upload approved publications whose publishAt is due or null ('uploading' = a run that crashed mid-way)."""
-    rows = await library._rows(_SELECT + """ WHERE op.status IN ('approved', 'failed_retryable', 'uploading')
+    rows = await library._rows(_SELECT + f""" WHERE op.status IN {_IN(DUE)}
                                              AND (op.next_attempt_at IS NULL OR op.next_attempt_at <= ?)
                                              AND (op.publish_at IS NULL OR op.publish_at <= ?) ORDER BY op.approved_at""",
                                (library.now(), utc_now()))

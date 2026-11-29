@@ -99,9 +99,9 @@ def store(src: str, dst, want_sha: str, want_bytes, cap: int) -> int:
         raise HTTPException(400, f"{src} is not a regular file")
     with os.fdopen(fd, "rb") as f:
         if st.st_size > cap:
-            raise HTTPException(413, f"{src} is {st.st_size} bytes; the limit is {cap}")
+            raise HTTPException(413, f"{src} is over the {cap}-byte limit")
         if want_bytes is not None and st.st_size != want_bytes:
-            raise HTTPException(409, f"{src} is {st.st_size} bytes, the manifest says {want_bytes}")
+            raise HTTPException(409, f"{src} is not file.bytes long")
         out = None
         if dst:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -115,7 +115,7 @@ def store(src: str, dst, want_sha: str, want_bytes, cap: int) -> int:
             if out:
                 out.close()
             if h.hexdigest() != want_sha:
-                raise HTTPException(409, f"sha256 of {src} is {h.hexdigest()}, not {want_sha}")
+                raise HTTPException(409, f"sha256 of {src} does not match the manifest")  # never echo a local file's digest
             if out:
                 os.replace(out.name, dst)
         finally:
@@ -181,6 +181,10 @@ async def api_ingest(request: Request):
         raise HTTPException(409, "contentId does not match file.sha256")
     async with _lock:
         existing = await asset_body(m["contentId"])
+        if existing and existing["status"] != "ready_for_approval":  # an ingest killed mid-way: no file, no publications; start over
+            await library._exec("DELETE FROM original_publications WHERE asset_id = ? AND status = 'awaiting_approval'", (existing["assetId"],))
+            await library._exec("DELETE FROM original_assets WHERE id = ?", (existing["assetId"],))
+            existing = None
         if existing:
             if os.path.lexists(m["file"]["path"]):  # same contentId, different bytes -> 409; a deleted export is fine
                 await asyncio.to_thread(store, m["file"]["path"], None, sha, None, MAX_BYTES)
