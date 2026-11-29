@@ -1,0 +1,430 @@
+"""
+originals.py — finished videos ("originals") delivered by Creative Studio (docs/contracts/CREATIVE-STUDIO-CONTRACT.md):
+their tables, the one human step (approve to publish) and the uploader. Kept apart from creator clips: own tables, own
+loop, no strategies, no slots. Ingest itself is in ingest.py.
+
+Publication lifecycle (one row per contentId x destination):
+    awaiting_approval -> approved -> uploading -> published
+    uploading -> failed_retryable (backs off, tried again) | failed_terminal (needs a person: an edit reopens it)
+    a quota wait stays 'approved' with next_attempt_at (deferred, not failed)
+An approval is {approved_by, approved_at, approval_hash}. The uploader recomputes the hash before every platform call; a
+mismatch (or a lost rights/destination permission) sends the row back to awaiting_approval and nothing is uploaded.
+A successful upload clears the hash, so one approval is one upload (approved_by/approved_at stay as the audit record).
+Uploads happen when publishAt is due (or at once when it is null) with exactly the approved privacy, so a video approved
+as private never goes public on a YouTube timer.
+"""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
+
+from fastapi import APIRouter, HTTPException, Request  # type: ignore
+from fastapi.responses import FileResponse  # type: ignore
+from pydantic import BaseModel  # type: ignore
+
+import database  # type: ignore
+import library  # type: ignore
+import publisher  # type: ignore
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+ORIGINALS_DIR = os.path.abspath(os.getenv("OPENCLIP_ORIGINALS_DIR", os.path.join(library.DEFAULT_LIBRARY_DIR, "cs-originals")))
+PLATFORM = "youtube"
+CATEGORY = "27"  # Education: the essays. The manifest carries no category; per-destination field when a channel needs another
+PRIVACY = ("private", "unlisted", "public")
+EDITABLE = ("awaiting_approval", "approved", "failed_retryable", "failed_terminal")
+_wake = asyncio.Event()
+
+
+async def init_schema() -> None:
+    """Tables for originals, plus two destination flags. Nothing here enables a destination: allow_original starts off,
+    and monetised starts on (fail closed: a video not cleared for commercial use is refused until a person says otherwise)."""
+    conn = await database._get_connection()
+    try:
+        await conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS original_assets (
+                id TEXT PRIMARY KEY,
+                content_id TEXT UNIQUE NOT NULL,
+                status TEXT NOT NULL,
+                path TEXT,
+                bytes INTEGER,
+                thumbnail_path TEXT,
+                thumbnail_sha256 TEXT,
+                manifest TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS original_publications (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL REFERENCES original_assets(id),
+                destination_id TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'awaiting_approval',
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                caption TEXT NOT NULL DEFAULT '',
+                hashtags TEXT NOT NULL DEFAULT '[]',
+                tags TEXT NOT NULL DEFAULT '[]',
+                privacy TEXT NOT NULL DEFAULT 'private',
+                publish_at TEXT,
+                approved_by TEXT,
+                approved_at TEXT,
+                approval_hash TEXT,
+                platform_video_id TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                error TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT,
+                upload_state TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE (asset_id, destination_id)
+            );
+            """
+        )
+        existing = {r[1] for r in await (await conn.execute("PRAGMA table_info(destinations)")).fetchall()}
+        for col in ("allow_original INTEGER NOT NULL DEFAULT 0", "monetised INTEGER NOT NULL DEFAULT 1"):
+            if col.split()[0] not in existing:
+                await conn.execute(f"ALTER TABLE destinations ADD COLUMN {col}")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Rules shared by ingest, approval and the uploader
+# ---------------------------------------------------------------------------
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def to_utc(value: Optional[str]) -> Optional[str]:
+    """An RFC 3339 date-time with an offset -> 'YYYY-MM-DDTHH:MM:SSZ' (string order = time order); None stays None."""
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(400, f"publishAt is not a date-time: {value}")
+    if t.tzinfo is None:
+        raise HTTPException(400, "publishAt needs a timezone offset (e.g. Z or +05:30)")
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def rights_problems(rights: dict) -> list[str]:
+    """Creative Studio's assertPublishable, checked again here (defence in depth): an allowlist, every source permitted."""
+    if rights.get("publishable") is not True:
+        return ["not publishable: " + ("; ".join(rights.get("reasons") or []) or "the rights report says no")]
+    assets = rights.get("assets") or []
+    if not assets or not all(isinstance(a, dict) and a.get("verdict") == "permitted" and a.get("publish") is not False for a in assets):
+        return ["not publishable: the rights report does not say every source may be published"]
+    return []
+
+
+def destination_problems(dest: Optional[dict], rights: dict, dest_id: str = "") -> list[str]:
+    """dest has name, allow_original, monetised (a destinations row, or the same fields joined onto a publication)."""
+    if not dest:
+        return [f"unknown destination {dest_id}".strip()]
+    out = []
+    if not dest["allow_original"]:
+        out.append(f"{dest['name']} does not accept originals (turn it on under Upload channels)")
+    if dest["monetised"] and rights.get("commercial") is not True:
+        out.append(f"{dest['name']} is monetised and this video is not cleared for commercial use")
+    return out
+
+
+def _dest_of(p: dict) -> Optional[dict]:
+    """A publication row's destination fields (LEFT JOINed: None when the destination was deleted)."""
+    return None if p["destination_name"] is None else {"name": p["destination_name"], "allow_original": p["allow_original"], "monetised": p["monetised"]}
+
+
+def youtube_description(p: dict, rights: dict) -> str:
+    """The approved description, then its hashtags (YouTube reads them there), then the attribution lines, which the
+    person can't remove while the asset carries them."""
+    parts = [p["description"].strip(), " ".join(json.loads(p["hashtags"])), "\n".join(rights.get("attribution") or [])]
+    return "\n\n".join(x for x in parts if x)
+
+
+def copy_problems(p: dict, rights: dict) -> list[str]:
+    """YouTube's limits on what will actually be sent."""
+    out = []
+    if not p["title"].strip() or len(p["title"]) > 100:
+        out.append("title must be 1-100 characters")
+    desc = youtube_description(p, rights)
+    if len(desc) > 5000:
+        out.append(f"description with hashtags and attribution is {len(desc)} characters (YouTube allows 5000)")
+    if re.search(r"[<>]", p["title"] + desc):
+        out.append("YouTube does not accept < or > in the title or description")
+    return out
+
+
+def approval_hash(p: dict) -> str:
+    """sha256 of the canonical JSON (sorted keys, no whitespace) of the contract's field list (section 6).
+    account = the YouTube channel the destination is connected to, so reconnecting to another account needs a new approval."""
+    fields = {"contentId": p["content_id"], "destinationId": p["destination_id"], "platform": p["platform"], "account": p["account"],
+              "title": p["title"], "description": p["description"], "caption": p["caption"], "hashtags": json.loads(p["hashtags"]),
+              "tags": json.loads(p["tags"]), "thumbnailSha256": p["thumbnail_sha256"], "privacy": p["privacy"], "publishAt": p["publish_at"]}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def marker(content_id: str) -> str:
+    """The duplicate-guard tag carried by every upload (contract section 8)."""
+    return "cs" + content_id.split(":", 1)[1][:10]
+
+
+def original_body(p: dict, rights: dict) -> dict:
+    tags, total = [], 0
+    for t in [*json.loads(p["tags"]), marker(p["content_id"])][::-1]:  # the marker must survive the 500-char cap
+        if total + len(t) + 1 <= 480:
+            tags.insert(0, t)
+            total += len(t) + 1
+    return {
+        "snippet": {"title": p["title"], "description": youtube_description(p, rights), "tags": tags, "categoryId": CATEGORY},
+        "status": {"privacyStatus": p["privacy"], "selfDeclaredMadeForKids": False, "containsSyntheticMedia": bool(rights.get("syntheticMedia"))},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Reads
+# ---------------------------------------------------------------------------
+
+_SELECT = """SELECT op.*, a.content_id, a.path, a.thumbnail_path, a.thumbnail_sha256, a.manifest, a.status AS asset_status,
+                    d.name AS destination_name, d.yt_channel_id AS account, d.yt_channel_title, d.allow_original, d.monetised
+             FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
+             LEFT JOIN destinations d ON d.id = op.destination_id"""
+
+
+async def _pub(pub_id: str) -> dict:
+    rows = await library._rows(_SELECT + " WHERE op.id = ?", (pub_id,))
+    if not rows:
+        raise HTTPException(404, "Publication not found")
+    return rows[0]
+
+
+def view(p: dict) -> dict:
+    """What the approval screen needs. The rights block is shown verbatim."""
+    manifest = json.loads(p["manifest"])
+    rights = manifest["rights"]
+    out = {k: v for k, v in p.items() if k not in ("manifest", "path", "thumbnail_path", "approval_hash")}
+    out.update(hashtags=json.loads(p["hashtags"]), tags=json.loads(p["tags"]), allow_original=bool(p["allow_original"]),
+               monetised=bool(p["monetised"]), approved=bool(p["approval_hash"]), has_thumbnail=bool(p["thumbnail_path"]),
+               rights=rights, source=manifest.get("source"), file=manifest.get("file"), hook=manifest["copy"].get("hook"),
+               youtube_description=youtube_description(p, rights),
+               problems=copy_problems(p, rights) + rights_problems(rights) + destination_problems(
+                   _dest_of(p), rights, p["destination_id"]))
+    return out
+
+
+@router.get("/api/originals")
+async def api_list():
+    return [view(p) for p in await library._rows(_SELECT + " ORDER BY op.created_at DESC, op.destination_id")]
+
+
+@router.get("/api/originals/{pub_id}/video")
+async def api_video(pub_id: str):
+    p = await _pub(pub_id)
+    if not p["path"] or not os.path.exists(p["path"]):
+        raise HTTPException(404, "File is missing on disk")
+    return FileResponse(p["path"], media_type="video/mp4")
+
+
+@router.get("/api/originals/{pub_id}/thumb")
+async def api_thumb(pub_id: str):
+    p = await _pub(pub_id)
+    if not p["thumbnail_path"] or not os.path.exists(p["thumbnail_path"]):
+        raise HTTPException(404, "No thumbnail")
+    return FileResponse(p["thumbnail_path"], media_type="image/png" if p["thumbnail_path"].endswith(".png") else "image/jpeg")
+
+
+# ---------------------------------------------------------------------------
+# A person edits and approves (ui only: see security.POLICY)
+# ---------------------------------------------------------------------------
+
+class CopyIn(BaseModel):
+    title: str
+    description: str = ""
+    caption: str = ""
+    hashtags: list[str] = []
+    tags: list[str] = []
+    privacy: str = "private"
+    publish_at: Optional[str] = None
+
+
+async def _reopen(pub_id: str, why: Optional[str]) -> None:
+    await library._exec("""UPDATE original_publications SET status = 'awaiting_approval', approval_hash = NULL, approved_by = NULL,
+                           approved_at = NULL, upload_state = '', error = ?, updated_at = ? WHERE id = ?""", (why, library.now(), pub_id))
+
+
+@router.put("/api/originals/{pub_id}")
+async def api_edit(pub_id: str, body: CopyIn):
+    """Any edit invalidates an earlier approval. A terminal failure is reopened this way too (a new approval, never a silent retry)."""
+    p = await _pub(pub_id)
+    if p["status"] not in EDITABLE:
+        raise HTTPException(409, f"Can't edit a publication that is {p['status']}")
+    if body.privacy not in PRIVACY:
+        raise HTTPException(400, f"privacy must be one of {PRIVACY}")
+    hashtags = [h.strip() for h in body.hashtags if h.strip()]
+    tags = [t.strip() for t in body.tags if t.strip()]
+    if len(hashtags) > 30 or not all(re.fullmatch(r"#[^\s#]{1,100}", h) for h in hashtags):
+        raise HTTPException(400, "hashtags: at most 30, each like #word")
+    if len(tags) > 50 or any(len(t) > 100 for t in tags):
+        raise HTTPException(400, "tags: at most 50, each up to 100 characters")
+    if not body.title.strip() or len(body.title.strip()) > 100 or len(body.description) > 5000 or len(body.caption) > 2200:
+        raise HTTPException(400, "title 1-100, description up to 5000, caption up to 2200 characters")
+    await library._exec(
+        """UPDATE original_publications SET title = ?, description = ?, caption = ?, hashtags = ?, tags = ?, privacy = ?, publish_at = ?,
+           attempts = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ?""",
+        (body.title.strip(), body.description, body.caption, json.dumps(hashtags), json.dumps(tags), body.privacy, to_utc(body.publish_at),
+         library.now(), pub_id))
+    await _reopen(pub_id, None)
+    return view(await _pub(pub_id))
+
+
+@router.post("/api/originals/{pub_id}/approve")
+async def api_approve(pub_id: str, request: Request):
+    p = await _pub(pub_id)
+    if p["status"] != "awaiting_approval":
+        raise HTTPException(409, f"Only a publication awaiting approval can be approved (this one is {p['status']})")
+    rights = json.loads(p["manifest"])["rights"]
+    if problems := copy_problems(p, rights):
+        raise HTTPException(400, "Can't approve: " + "; ".join(problems))
+    if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]):
+        raise HTTPException(422, "Can't approve: " + "; ".join(problems))
+    await library._exec("""UPDATE original_publications SET status = 'approved', approved_by = ?, approved_at = ?, approval_hash = ?,
+                           error = NULL, updated_at = ? WHERE id = ? AND status = 'awaiting_approval'""",
+                        (request.scope.get("oc_principal") or "ui", utc_now(), approval_hash(p), library.now(), pub_id))
+    wake()
+    return view(await _pub(pub_id))
+
+
+class DestinationOriginalsIn(BaseModel):
+    allow_original: bool
+    monetised: bool
+
+
+@router.put("/api/destinations/{dest_id}/originals")
+async def api_destination_flags(dest_id: str, body: DestinationOriginalsIn):
+    """Whether this upload channel accepts Creative Studio originals, and whether it is monetised. A person decides (ui only)."""
+    if not await library._rows("SELECT 1 FROM destinations WHERE id = ?", (dest_id,)):
+        raise HTTPException(404, "Destination not found")
+    await library._exec("UPDATE destinations SET allow_original = ?, monetised = ? WHERE id = ?", (int(body.allow_original), int(body.monetised), dest_id))
+    return (await library._rows("SELECT * FROM destinations WHERE id = ?", (dest_id,)))[0]
+
+
+# ---------------------------------------------------------------------------
+# Uploader
+# ---------------------------------------------------------------------------
+
+def find_marked(yt, tag: str) -> Optional[str]:
+    """publisher.find_existing for a content marker: a video already on the channel carrying this tag."""
+    ch = yt.channels().list(part="contentDetails", mine=True).execute()
+    uploads = ch["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    items = yt.playlistItems().list(part="contentDetails", playlistId=uploads, maxResults=50).execute().get("items", [])
+    ids = [i["contentDetails"]["videoId"] for i in items]
+    if not ids:
+        return None
+    for v in yt.videos().list(part="snippet", id=",".join(ids)).execute().get("items", []):
+        if tag in (v["snippet"].get("tags") or []):
+            return v["id"]
+    return None
+
+
+def set_thumbnail(yt, video_id: str, path: str) -> None:
+    from googleapiclient.http import MediaFileUpload  # type: ignore
+    yt.thumbnails().set(videoId=video_id, media_body=MediaFileUpload(path)).execute()
+
+
+async def _fail_or_retry(p: dict, e: Exception) -> None:
+    """publisher._fail_or_retry's rules on the originals table."""
+    kind, msg = publisher.classify_error(e)
+    attempts = p["attempts"] + 1
+    logger.warning("Upload of original %s to %s: %s (%s, attempt %d)", p["content_id"][:19], p["destination_name"], msg, kind, attempts)
+    if kind in ("reconnect", "fatal") or (kind == "retry" and attempts >= publisher.MAX_ATTEMPTS):
+        status, nxt = "failed_terminal", None
+    else:
+        status = "approved" if kind == "wait" else "failed_retryable"  # a quota wait is deferred, not failed
+        nxt = (datetime.now() + (timedelta(hours=6) if kind == "wait" else publisher.backoff(attempts))).isoformat(sep=" ", timespec="seconds")
+    await library._exec("UPDATE original_publications SET status = ?, error = ?, attempts = ?, upload_state = '', next_attempt_at = ?, updated_at = ? WHERE id = ?",
+                        (status, msg, attempts, nxt, library.now(), p["id"]))
+
+
+async def upload_one(p: dict, yt_factory: Callable) -> None:
+    rights = json.loads(p["manifest"])["rights"]
+    if not p["approval_hash"] or p["approval_hash"] != approval_hash(p):
+        await _reopen(p["id"], "Changed since it was approved: approve it again")
+        return
+    if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]):
+        await _reopen(p["id"], "Not uploaded: " + "; ".join(problems))
+        return
+    await library._exec("UPDATE original_publications SET status = 'uploading', upload_state = 'uploading', updated_at = ? WHERE id = ?",
+                        (library.now(), p["id"]))
+    note = None
+    try:
+        yt = await asyncio.to_thread(yt_factory, p["destination_id"])
+        vid = await asyncio.to_thread(find_marked, yt, marker(p["content_id"]))  # always: an earlier attempt may be on the channel
+        if vid:
+            logger.info("Adopting existing upload %s for original %s (no duplicate upload)", vid, p["content_id"][:19])
+        else:
+            vid = await asyncio.to_thread(publisher.upload_video, yt, p["path"], original_body(p, rights), p["id"])
+            if p["thumbnail_path"]:
+                try:
+                    await asyncio.to_thread(set_thumbnail, yt, vid, p["thumbnail_path"])
+                except Exception as e:  # the video is up; say so rather than upload it again
+                    note = f"thumbnail not set: {publisher.classify_error(e)[1]}"
+        st = await asyncio.to_thread(publisher.verify, yt, vid, None)
+    except Exception as e:
+        await _fail_or_retry(p, e)
+        return
+    if st.get("privacyStatus") != p["privacy"]:  # a readback mismatch is a failure, never "published"
+        await library._exec("""UPDATE original_publications SET status = 'failed_terminal', platform_video_id = ?, upload_state = '', error = ?,
+                               updated_at = ? WHERE id = ?""",
+                            (vid, f"YouTube shows video {vid} as {st.get('privacyStatus')}, but {p['privacy']} was approved: check it in YouTube Studio",
+                             library.now(), p["id"]))
+        return
+    await library._exec(
+        """UPDATE original_publications SET status = 'published', platform_video_id = ?, url = ?, upload_state = 'done', approval_hash = NULL,
+           error = ?, attempts = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ?""",
+        (vid, f"https://www.youtube.com/watch?v={vid}", note, library.now(), p["id"]))
+    logger.info("Uploaded original %s to %s as %s (%s)", p["content_id"][:19], p["destination_name"], vid, p["privacy"])
+
+
+async def run_due(yt_factory: Callable, connected: Callable[[str], bool] = lambda dest_id: True) -> None:
+    """Upload approved publications whose publishAt is due or null ('uploading' = a run that crashed mid-way)."""
+    rows = await library._rows(_SELECT + """ WHERE op.status IN ('approved', 'failed_retryable', 'uploading')
+                                             AND (op.next_attempt_at IS NULL OR op.next_attempt_at <= ?)
+                                             AND (op.publish_at IS NULL OR op.publish_at <= ?) ORDER BY op.approved_at""",
+                               (library.now(), utc_now()))
+    for p in rows:
+        if connected(p["destination_id"]):
+            await upload_one(p, yt_factory)
+
+
+async def _loop() -> None:
+    while True:
+        try:
+            await run_due(publisher._service, lambda d: bool(publisher.service_factory) or os.path.exists(publisher.token_path(d)))
+        except Exception:
+            logger.exception("Originals upload tick failed")
+        try:
+            await asyncio.wait_for(_wake.wait(), publisher.TICK_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+        _wake.clear()
+
+
+def start() -> None:
+    """Started from api.on_startup only (never at import); OPENCLIP_PUBLISHER=0 turns it off with the clip publisher."""
+    if os.getenv("OPENCLIP_PUBLISHER", "1") != "0":
+        asyncio.create_task(_loop())
+
+
+def wake() -> None:
+    _wake.set()

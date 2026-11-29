@@ -74,6 +74,8 @@ import render  # type: ignore
 import effects  # type: ignore
 import learning  # type: ignore
 import qa  # type: ignore
+import originals  # type: ignore
+import ingest  # type: ignore
 import json
 import numpy as np
 import uuid
@@ -121,6 +123,8 @@ app.mount("/files", StaticFiles(directory=TMP_DIR), name="files")
 app.include_router(library.router)
 app.include_router(production.router)
 app.include_router(publisher.router)
+app.include_router(originals.router)
+app.include_router(ingest.router)
 
 
 # ---------------------------------------------------------------------------
@@ -175,10 +179,12 @@ async def on_startup() -> None:
     security.ensure_tokens()
     await database.init_db()
     await library.init_schema()
+    await originals.init_schema()
     os.makedirs(TMP_DIR, exist_ok=True)
     logger.info("Database initialised, tmp dir ready at %s", TMP_DIR)
     await production.start(_run_pipeline)
     publisher.start()
+    originals.start()
 
 
 # ---------------------------------------------------------------------------

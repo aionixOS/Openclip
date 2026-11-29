@@ -184,12 +184,12 @@ def match_token(presented: str, tokens: dict[str, str]) -> Optional[str]:
 
 # ---------------------------------------------------------------------------
 # Policy (default deny). ("WS", path) is a WebSocket; ("GET", "/files") is the media mount.
-# Phase 2, not built yet: POST /api/v1/ingest (creative-studio); GET /api/v1/assets/* (creative-studio, mcp).
 # ---------------------------------------------------------------------------
 
 UI = frozenset({"ui"})
 UI_MCP = frozenset({"ui", "mcp"})
 UI_MCP_CS = frozenset({"ui", "mcp", "creative-studio"})
+UI_CS = frozenset({"ui", "creative-studio"})
 PUBLIC = frozenset({"*"})
 
 POLICY: dict[tuple[str, str], frozenset] = {
@@ -242,6 +242,15 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/api/destinations/{dest_id}/connect"): UI,
     ("POST", "/api/destinations/{dest_id}/disconnect"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
+    # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, previews and sets the flags
+    ("POST", "/api/v1/ingest"): UI_CS,
+    ("GET", "/api/v1/assets/{content_id}"): UI_MCP_CS,
+    ("GET", "/api/originals"): UI,
+    ("PUT", "/api/originals/{pub_id}"): UI,
+    ("POST", "/api/originals/{pub_id}/approve"): UI,
+    ("GET", "/api/originals/{pub_id}/video"): UI,
+    ("GET", "/api/originals/{pub_id}/thumb"): UI,
+    ("PUT", "/api/destinations/{dest_id}/originals"): UI,
     # API docs exist only with OPENCLIP_DOCS=1
     ("GET", "/docs"): UI,
     ("GET", "/redoc"): UI,
