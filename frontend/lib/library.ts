@@ -58,6 +58,8 @@ export interface LibraryClip {
     edit_notes: Record<string, unknown>;
     audio_note: string | null;
     approval_problems: string[];
+    review_verdict: { verdict: "approve" | "reject" | "revise"; reasons: string[]; by: string; at: string; current: boolean } | null;
+    recommended: boolean; // reviewer said approve, clip unchanged since, and every approval check passes
 }
 
 export interface Channel {
@@ -82,10 +84,17 @@ export interface Channel {
     usage_rights_evidence: string;
     usage_rights_by: string;
     usage_rights_at: string | null;
+    usage_rights_terms: string; // JSON CampaignTerms when usage_rights is "campaign"
 }
 
-export type UsageRights = "none" | "permission" | "licensed" | "own";
-export type ChannelInput = Omit<Channel, "id" | "slug" | "counts" | "total_clips" | "usage_rights" | "usage_rights_evidence" | "usage_rights_by" | "usage_rights_at">;
+export type UsageRights = "none" | "permission" | "licensed" | "own" | "campaign";
+export type CampaignPlatform = "youtube" | "tiktok" | "instagram" | "x";
+export interface CampaignInput {
+    name: string; url: string; joined: boolean; scope: string; scope_pattern: string;
+    platforms: CampaignPlatform[]; streams_only: boolean; rules: string; rules_checked: boolean; screenshot: string; // data URL, "" keeps the one on file
+}
+export type CampaignTerms = Omit<CampaignInput, "screenshot"> & { screenshot: { path: string; sha256: string; saved_at: string } };
+export type ChannelInput = Omit<Channel, "id" | "slug" | "counts" | "total_clips" | "usage_rights" | "usage_rights_evidence" | "usage_rights_by" | "usage_rights_at" | "usage_rights_terms">;
 
 export interface Destination {
     id: string;
@@ -208,8 +217,8 @@ export const revealClip = (id: string) => req<{ path: string }>(`/api/library/cl
 export const listChannels = () => req<Channel[]>(`/api/channels`);
 export const createChannel = (body: ChannelInput) => req<Channel>(`/api/channels`, json("POST", body));
 export const updateChannel = (id: string, body: ChannelInput) => req<Channel>(`/api/channels/${id}`, json("PUT", body));
-export const setRights = (id: string, usage_rights: UsageRights, evidence: string) =>
-    req<Channel>(`/api/channels/${id}/rights`, json("PUT", { usage_rights, evidence }));
+export const setRights = (id: string, usage_rights: UsageRights, evidence: string, campaign?: CampaignInput) =>
+    req<Channel>(`/api/channels/${id}/rights`, json("PUT", { usage_rights, evidence, campaign }));
 
 export const listDestinations = () => req<Destination[]>(`/api/destinations`);
 export const createDestination = (name: string, url = "", slots = "12:00,18:00") => req<Destination>(`/api/destinations`, json("POST", { name, url, slots }));

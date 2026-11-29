@@ -72,6 +72,8 @@ import publisher  # type: ignore
 import security  # type: ignore
 import render  # type: ignore
 import effects  # type: ignore
+import learning  # type: ignore
+import qa  # type: ignore
 import json
 import numpy as np
 import uuid
@@ -126,6 +128,18 @@ app.include_router(publisher.router)
 # ---------------------------------------------------------------------------
 
 _ws_connections: dict[str, set[WebSocket]] = {}
+
+
+async def qa_recent(strategy: str, n: int = 20) -> set:
+    """Assets (and stickers, as "emoji:<e>") used in this strategy's last n clips: not picked again, flagged if repeated."""
+    used = set()
+    for r in await library._rows("SELECT edit_notes FROM clips WHERE strategy = ? AND edit_notes IS NOT NULL ORDER BY created_at DESC LIMIT ?", (strategy, n)):
+        for e in json.loads(r["edit_notes"] or "{}").get("effects") or []:
+            if e.get("asset"):
+                used.add(e["asset"])
+            elif e.get("type") == "emoji":
+                used |= {f"emoji:{e['name']}", "emoji-" + "-".join(f"{ord(c):x}" for c in e["name"] if ord(c) != 0xFE0F)}
+    return used
 
 
 async def _broadcast(project_id: str, stage: str, percent: float, message: str) -> None:
@@ -317,7 +331,11 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
                 signals = await asyncio.to_thread(shorts.moment_signals, file_path) if strat.use_signals else None
                 suggestions = await llm.get_clip_suggestions(
                     transcript_segments, provider, api_key, model, video_duration, progress_callback=analyze_progress,
-                    strategy=strat if strat.pick_brief else None, signals=signals)
+                    strategy=strat if strat.pick_brief else None, signals=signals,
+                    learned=await learning.learnings(strat.key) if strat.pick_brief else "")
+                if strat.pick_brief:  # the whole scored pool is the experiment record; only the selected ones get made
+                    await learning.record_candidates(project_id, strat.key, suggestions)
+                    suggestions = [s for s in suggestions if s.get("selected")]
             except Exception as e:
                 msg = str(e).lower()
                 if "401" in msg or "403" in msg:
@@ -350,6 +368,7 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
         profile = json.loads(await settings_mod.get_setting("reference_profile") or "{}")
         length = shorts.target_length(profile)
 
+        recent_fx = None
         for i, suggestion in enumerate(suggestions):
             # Cut to the niche's Short length around the reaction peak, edges on speech boundaries.
             # Deterministic, so a resumed job lands on the same start and skips clips already made.
@@ -394,22 +413,26 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
             clip = pol = None
             hook_burned = False
             fx_plan: list = []
+            s0, s1 = suggestion["start"], suggestion["end"]
+            lines = [{"start": g["start"] - s0, "end": g.get("end", g["start"]) - s0, "text": g["text"]} for g in transcript_segments if s0 <= g["start"] < s1]
             if strat.effects and render.RENDERER == "single":
-                s0, s1 = suggestion["start"], suggestion["end"]
-                lines = [{"start": g["start"] - s0, "text": g["text"]} for g in transcript_segments if s0 <= g["start"] < s1]
                 try:
                     env = await asyncio.to_thread(shorts.rms_envelope, file_path, s0, s1 - s0)
                     peaks = sorted(i * 0.1 for i in env.argsort()[::-1][:20] if env[i] > float(np.median(env)) + 10)[:4]
                 except Exception:
                     peaks = []
-                fx_plan = await effects.plan(suggestion.get("moment_type"), suggestion.get("reason", ""), lines, peaks, s1 - s0)
+                if recent_fx is None:  # assets this channel used lately: the selector skips them, QA flags repeats
+                    recent_fx = await qa_recent(strat.key)
+                fx_plan = await effects.plan(suggestion.get("moment_type"), suggestion.get("reason", ""), lines, peaks, s1 - s0,
+                                             strategy=strat.key, recent=recent_fx, seed=f"{project_id}:{s0}")
             if render.RENDERER == "single":  # one encode; None/raise -> the legacy multi-pass path below
                 out = os.path.join(clips_dir, f"clip_{project_id}_{suggestion['start']}.mp4")
                 try:
                     r = await asyncio.to_thread(render.render_clip, file_path, suggestion["start"], suggestion["end"], out,
                                                 layout=strat.layout, transcript=transcript_segments,
                                                 caption_style=style if captions_on else None, hook=burn, sfx=strat.sfx,
-                                                min_silence=strat.min_silence, effects=fx_plan)
+                                                min_silence=strat.min_silence, effects=fx_plan if strat.effects else None,
+                                                banner=strat.banner, face_open=strat.face_open)
                 except Exception:
                     logger.exception("Single-pass render failed for clip %d; using the legacy path", i + 1)
                     r = None
@@ -417,6 +440,12 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
                     clip = {"file_path": out, "duration": suggestion["end"] - suggestion["start"],
                             "face_count": r["face_count"], "layout_mode": r["layout_mode"]}
                     pol, hook_burned = {"sfx": r["sfx"], "removed_s": r["removed_s"], "encoder": r["encoder"], "effects": r["effects"]}, bool(burn)
+                    try:
+                        pol["qa"] = await asyncio.to_thread(qa.check, out, r, r.get("ass_text", ""), lines, recent_fx)
+                        recent_fx = (recent_fx or set()) | {e["asset"] for e in r["effects"] if e.get("asset")} \
+                            | {f"emoji:{e['name']}" for e in r["effects"] if e["type"] == "emoji"}
+                    except Exception:
+                        logger.exception("Quality check failed for clip %d; the clip is kept without it", i + 1)
             if clip is None:
                 clip = await reframer.process_clip(file_path, suggestion, clips_dir, project_id, layout=strat.layout)
                 if captions_on:
@@ -446,14 +475,14 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
                 strategy=strat.key)
             notes = {"layout": clip.get("layout_mode"), "captions": style if captions_on else "off (little speech)" if style and style != "none" else "off",
                      "hook_burned": hook_burned, "sfx": pol["sfx"], "dead_air_removed_s": pol["removed_s"], "encoder": pol["encoder"],
-                     "effects": pol.get("effects", []),
+                     "effects": pol.get("effects", []), "qa": pol.get("qa"),
                      "boundaries": [suggestion["start"], suggestion["end"]],
                      "length_rule": f"reference {length:.0f}s" if strat.use_reference_length else f"moment-led {strat.length[0]}-{strat.length[1]}s"}
             await library._exec(
                 "UPDATE clips SET audio_note = ?, sfx = ?, moment_score = ?, moment_type = ?, scores = ?, warnings = ?, edit_notes = ? WHERE id = ?",
                 (shorts.audio_note(transcript_segments, suggestion["start"], suggestion["end"]), ",".join(pol["sfx"]),
                  suggestion.get("moment_score"), suggestion.get("moment_type"), json.dumps(suggestion.get("scores") or {}),
-                 json.dumps(strategies.source_warnings(title)), json.dumps(notes), clip_id))
+                 json.dumps(strategies.source_warnings(title, shorts.audio_note(transcript_segments, suggestion["start"], suggestion["end"]))), json.dumps(notes), clip_id))
 
         # ---- STEP 5: Clean up the (large) source; keep transcript + picks for re-runs ----
         if file_path and os.path.exists(file_path) and os.path.commonpath([os.path.abspath(file_path), os.path.abspath(project_dir)]) == os.path.abspath(project_dir):

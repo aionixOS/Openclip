@@ -6,7 +6,7 @@ import { Pencil, Plus, Radio, Trash2, X } from "lucide-react";
 import {
     Channel, ChannelInput, Destination, Route, listChannels, createChannel, updateChannel,
     listDestinations, createDestination, deleteDestination, updateDestination, listRoutes, setRoutes, STATUS_META, RouteFilters,
-    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, setRights, UsageRights,
+    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, setRights, UsageRights, CampaignInput, CampaignTerms, CampaignPlatform,
 } from "@/lib/library";
 import { getCaptionStyles } from "@/lib/api";
 import { CaptionStyle } from "@/lib/types";
@@ -33,34 +33,96 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
     );
 }
 
-const RIGHTS_LABEL: Record<UsageRights, string> = { none: "No documented rights", permission: "Permission granted", licensed: "Licensed", own: "Our own content" };
+const RIGHTS_LABEL: Record<UsageRights, string> = {
+    none: "No documented rights", permission: "Permission granted", licensed: "Licensed", own: "Our own content",
+    campaign: "Campaign (scoped)",
+};
+const PLATFORMS: [CampaignPlatform, string][] = [["youtube", "YouTube Shorts"], ["tiktok", "TikTok"], ["instagram", "Instagram Reels"], ["x", "X"]];
+const NO_CAMPAIGN: CampaignInput = { name: "", url: "", joined: true, scope: "", scope_pattern: "", platforms: [], streams_only: true, rules: "", rules_checked: false, screenshot: "" };
+
+const readImage = (file: File) => new Promise<string>((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result));
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(file);
+});
 
 // Only a person records these (the backend accepts them from the signed-in UI alone). Credit is not permission:
 // without a status other than "none" plus evidence, clips of this creator can't be approved, scheduled or uploaded.
+// A campaign covers only source videos whose title matches its scope, and only while joined with its rules checked.
 function RightsEditor({ c, onSaved }: { c: Channel; onSaved: () => void }) {
+    const terms: CampaignTerms | null = c.usage_rights_terms ? JSON.parse(c.usage_rights_terms) : null;
     const [open, setOpen] = useState(false);
     const [rights, setR] = useState<UsageRights>(c.usage_rights);
     const [evidence, setE] = useState(c.usage_rights_evidence);
+    const [camp, setCamp] = useState<CampaignInput>(terms ? { ...NO_CAMPAIGN, ...terms, screenshot: "" } : NO_CAMPAIGN);
     const [err, setErr] = useState("");
-    const ok = c.usage_rights !== "none" && !!c.usage_rights_evidence;
+    const active = c.usage_rights !== "campaign" || (!!terms?.joined && !!terms?.rules_checked);
+    const ok = c.usage_rights !== "none" && !!c.usage_rights_evidence && active;
+    const setC = <K extends keyof CampaignInput>(k: K, v: CampaignInput[K]) => setCamp((s) => ({ ...s, [k]: v }));
     const save = async (e: React.FormEvent) => {
         e.preventDefault();
-        try { await setRights(c.id, rights, evidence); setOpen(false); setErr(""); onSaved(); } catch (x) { setErr((x as Error).message); }
+        try {
+            await setRights(c.id, rights, rights === "campaign" ? "" : evidence, rights === "campaign" ? camp : undefined);
+            setOpen(false); setErr(""); onSaved();
+        } catch (x) { setErr((x as Error).message); }
     };
     return (
         <div className="text-xs">
             <div className="flex items-center gap-2">
                 <span className={ok ? "text-emerald-300" : "text-amber-300"}>● {RIGHTS_LABEL[c.usage_rights]}</span>
-                {ok && <span className="truncate text-slate-500" title={c.usage_rights_evidence}>{c.usage_rights_evidence}</span>}
+                {c.usage_rights === "campaign" && terms
+                    ? <span className="truncate text-slate-400" title={`${terms.url} · ${terms.screenshot.path}`}>{terms.name}: {terms.scope}{active ? "" : " (inactive)"}</span>
+                    : ok && <span className="truncate text-slate-500" title={c.usage_rights_evidence}>{c.usage_rights_evidence}</span>}
                 <button type="button" onClick={() => setOpen(!open)} className="ml-auto text-slate-400 hover:text-white">{open ? "Cancel" : "Record rights"}</button>
             </div>
             {!ok && <p className="mt-1 text-slate-500">Clips of this creator can&apos;t be approved or published until usage rights are recorded.</p>}
+            {c.usage_rights === "campaign" && terms && (
+                <p className="mt-1 text-slate-500">Only clips from sources matching this campaign&apos;s scope are covered; uploads carry {"\u201c"}#Ad{"\u201d"} at the start, in the description and YouTube&apos;s paid-promotion flag. Submit each link to the campaign within 30 minutes of it going public.</p>
+            )}
             {open && (
                 <form onSubmit={save} className="mt-2 flex flex-col gap-2">
                     <select value={rights} onChange={(e) => setR(e.target.value as UsageRights)} className={inputCls} aria-label={`Usage rights for ${c.name}`}>
                         {(Object.keys(RIGHTS_LABEL) as UsageRights[]).map((k) => <option key={k} value={k} className="bg-slate-900">{RIGHTS_LABEL[k]}</option>)}
                     </select>
-                    <input value={evidence} onChange={(e) => setE(e.target.value)} placeholder="Link or note naming the document (required)" className={inputCls} aria-label={`Evidence of rights for ${c.name}`} />
+                    {rights === "campaign" ? (
+                        <>
+                            <input value={camp.name} onChange={(e) => setC("name", e.target.value)} placeholder="Campaign name" className={inputCls} aria-label="Campaign name" />
+                            <input value={camp.url} onChange={(e) => setC("url", e.target.value)} placeholder="Campaign URL (https://…)" className={inputCls} aria-label="Campaign URL" />
+                            <input value={camp.scope} onChange={(e) => setC("scope", e.target.value)} placeholder="What it covers, e.g. Kai Cenat's GTA 6 streams" className={inputCls} aria-label="Campaign scope" />
+                            <input value={camp.scope_pattern} onChange={(e) => setC("scope_pattern", e.target.value)} placeholder="Source-title pattern (regex), e.g. \bgta\s*(6|vi)\b" className={`${inputCls} font-mono`} aria-label="Source title pattern" />
+                            <fieldset className="flex flex-wrap gap-3 text-slate-300">
+                                <legend className="sr-only">Platforms the campaign allows</legend>
+                                {PLATFORMS.map(([k, label]) => (
+                                    <label key={k} className="flex items-center gap-1.5">
+                                        <input type="checkbox" checked={camp.platforms.includes(k)}
+                                            onChange={(e) => setC("platforms", e.target.checked ? [...camp.platforms, k] : camp.platforms.filter((p) => p !== k))} />
+                                        {label}
+                                    </label>
+                                ))}
+                            </fieldset>
+                            <label className="flex items-center gap-1.5 text-slate-300">
+                                <input type="checkbox" checked={camp.streams_only} onChange={(e) => setC("streams_only", e.target.checked)} />
+                                Streams only (live captures and stream VODs, not edited uploads)
+                            </label>
+                            <textarea value={camp.rules} onChange={(e) => setC("rules", e.target.value)} rows={4} placeholder="The campaign's rules as shown after joining (paste them)" className={inputCls} aria-label="Campaign rules" />
+                            <label className="flex flex-col gap-1 text-slate-400">
+                                Screenshot proving you joined{terms?.screenshot ? ` (on file: ${terms.screenshot.path}; choose a file to replace it)` : " (required)"}
+                                <input type="file" accept="image/png,image/jpeg,image/webp" className="text-slate-300"
+                                    onChange={async (e) => { const f = e.target.files?.[0]; setC("screenshot", f ? await readImage(f) : ""); }} />
+                            </label>
+                            <label className="flex items-center gap-1.5 text-slate-300">
+                                <input type="checkbox" checked={camp.joined} onChange={(e) => setC("joined", e.target.checked)} />
+                                Joined and still running (untick when you leave or the campaign ends)
+                            </label>
+                            <label className="flex items-center gap-1.5 text-slate-300">
+                                <input type="checkbox" checked={camp.rules_checked} onChange={(e) => setC("rules_checked", e.target.checked)} />
+                                I&apos;ve read the full rules and the reference files, and these clips can meet them
+                            </label>
+                        </>
+                    ) : (
+                        <input value={evidence} onChange={(e) => setE(e.target.value)} placeholder="Link or note naming the document (required)" className={inputCls} aria-label={`Evidence of rights for ${c.name}`} />
+                    )}
                     {err && <span className="text-rose-300">{err}</span>}
                     <button type="submit" className={`${btnGhost} !py-1.5 text-xs`}>Save</button>
                 </form>

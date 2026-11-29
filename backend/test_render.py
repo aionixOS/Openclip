@@ -101,3 +101,20 @@ print(f"effects: {r['effects']}, v {dur(out, 'v:0'):.2f}s, worst gap after freez
 assert render.snap_ranges([(0.0, 1.01), (2.49, 3.0)], 30, 3.0) == [(0.0, 1.0), (2.5, 3.0)]
 assert render.map_time(5.0, [(0, 2), (4, 6)]) == 3.0 and render.map_time(3.0, [(0, 2), (4, 6)]) is None
 print("test_render: all checks passed")
+
+# --- new effect types in a real render: library sound with a gain, animated sticker, flash, shake, vignette; QA on it
+import qa  # noqa: E402
+out = os.path.join(tmp, "fx2.mp4")
+fx = [{"t": 2.5, "type": "flash", "d": 0.15}, {"t": 5.0, "type": "shake", "d": 0.5}, {"t": 8.0, "type": "emoji", "name": "😳", "d": 1.2},
+      {"t": 8.0, "type": "sfx", "name": "interface-sounds-error-001", "asset": "interface-sounds-error-001"}, {"t": 11.0, "type": "vignette", "d": 2.0},
+      {"t": 13.0, "type": "sfx", "name": "missing", "asset": "not-in-the-catalogue"}]  # unknown asset: dropped, never a failed render
+r = render.render_clip(src, 3.0, 17.0, out, layout="blur_fit", transcript=[], caption_style=None, hook=None,
+                       sfx=False, min_silence=0, encoders=["libx264"], effects=fx)
+assert abs(dur(out, "v:0") - 14.0) < 0.08 and [e["type"] for e in r["effects"]] == ["flash", "shake", "emoji", "sfx", "vignette"], r["effects"]
+assert r["effects"][3]["gain_db"] != 0
+frame = os.path.join(tmp, "flash.png")
+subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-ss", "2.52", "-i", out, "-frames:v", "1", frame], check=True)
+assert sum(Image.open(frame).convert("L").resize((8, 8)).getdata()) / 64 > 180, "flash not drawn"
+rep = qa.check(out, r)
+assert rep["ok"] and rep["metrics"]["av_diff_s"] is not None and abs(rep["metrics"]["av_diff_s"]) <= 0.1, rep
+print(f"test_render: new effects + QA passed ({len(rep['findings'])} findings: {[f['check'] for f in rep['findings']]})")

@@ -37,6 +37,8 @@ class Strategy:
     copy_voice: Optional[str]     # None = streamer fan voice
     name_streamer: bool
     approval: Callable[[dict], list[str]] = field(compare=False)
+    face_open: bool = False       # first 1.2s: the facecam full-screen, then the split (facecam layout only)
+    banner: bool = False          # hook stays on screen the whole clip (facecam layout), not just the first 1.5s
     effects: bool = False         # context-aware meme SFX / emoji / zoom / freeze (effects.py), tone-limited per moment type
 
 
@@ -54,8 +56,14 @@ RISKS = [
 ]
 
 
-def source_warnings(source_title: str) -> list[dict]:
-    return [{"level": lvl, "message": msg} for rx, lvl, msg in RISKS if re.search(rx, source_title or "", re.I)]
+def source_warnings(source_title: str, audio_note: Optional[str] = None) -> list[dict]:
+    """Rights risks beyond the creator's permission: publisher footage, film/TV, music. High ones block approval until a person
+    has checked and acknowledged them (risk_ack)."""
+    out = [{"level": lvl, "message": msg} for rx, lvl, msg in RISKS if re.search(rx, source_title or "", re.I)]
+    if audio_note:  # mostly non-speech: the audio is the game or the stream's background, which can carry licensed music
+        out.append({"level": "high", "message": "mostly non-speech audio: in-game radio or stream music may be Content ID matched. "
+                                                "Listen through, then acknowledge the risk to approve"})
+    return out
 
 
 def _common(clip: dict, lo: float, hi: float) -> list[str]:
@@ -85,6 +93,8 @@ def streamer_rules(clip: dict) -> list[str]:
         problems.append("add at least one topic hashtag besides #Shorts and the streamer's tag (e.g. #GTA6)")
     if re.search(r"\b(official\s+)?(trailer|teaser)\b|\bpromo\b", clip.get("source_title") or "", re.I):
         problems.append("the source is a trailer/teaser/promo: that footage isn't the streamer's and gets claimed")
+    if [w for w in clip.get("warnings") or [] if w.get("level") == "high" and "non-speech audio" in w.get("message", "")] and not clip.get("risk_ack"):
+        problems.append("possible music in the audio: listen through and acknowledge the risk before approving")
     return problems
 
 
@@ -113,9 +123,9 @@ def chilled_rules(clip: dict) -> list[str]:
 
 STREAMER = Strategy(
     key="streamer", label="Streamer clips", pick_brief="", score_weights={}, min_score=0, max_clips=0,
-    length=(60, 80), use_reference_length=True, layout="facecam", caption_style=None, captions_need_talk=False,
+    length=(60, 80), use_reference_length=True, layout="facecam", caption_style="punch", captions_need_talk=False,
     burn_hook=True, sfx=True, min_silence=0.6, use_signals=False, copy_voice=STREAMER_COPY_VOICE, name_streamer=True,
-    approval=streamer_rules,
+    approval=streamer_rules, effects=True, banner=True, face_open=True,  # a near-copy of a stream gets no feed reach; the edit is what makes it ours
 )
 
 CHILLED = Strategy(
@@ -133,8 +143,8 @@ Reject random gameplay, generic conversation, dead air, setup without payoff, mo
 explaining, and anything picked just to fill a quota. Returning no moments is fine.
 The clip starts just before the moment (enough context), reaches it quickly, keeps the payoff, and ends cleanly.""",
     score_weights={"moment": 0.22, "aura": 0.18, "cinematic": 0.14, "unexpected": 0.12, "replay": 0.16, "context": 0.18},
-    min_score=7.0, max_clips=3, length=(10, 45), use_reference_length=False, layout="blur_fit",
-    caption_style="minimal_clean", captions_need_talk=True, burn_hook=False, sfx=False, min_silence=1.5, use_signals=True,
+    min_score=7.0, max_clips=6, length=(10, 45), use_reference_length=False, layout="blur_fit",  # render the best 6 of the pool
+    caption_style="moment", captions_need_talk=True, burn_hook=False, sfx=False, min_silence=1.5, use_signals=True,
     copy_voice="""This clip is for "Chilled Clips", a moment-curation channel. Write about the MOMENT: what happens and why it
 lands (its aura, calm, timing or atmosphere). Don't name the streamer, player or creator unless the moment
 is about who they are. Titles are short, natural and curiosity-driven, at most one emoji, no fake context,
@@ -164,4 +174,7 @@ def select(strategy: Strategy, picks: list[dict]) -> list[dict]:
         p["moment_score"] = weighted_score(strategy, p)
     kept = [p for p in picks if p["moment_score"] >= strategy.min_score]
     kept.sort(key=lambda p: -p["moment_score"])
-    return kept[: strategy.max_clips] if strategy.max_clips else kept
+    kept = kept[: strategy.max_clips] if strategy.max_clips else kept
+    for p in picks:
+        p["selected"] = any(p is k for k in kept)
+    return kept

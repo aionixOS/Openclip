@@ -32,6 +32,7 @@ async def get_clip_suggestions(
     progress_callback: Optional[Callable[[str, float, str], None]] = None,
     strategy=None,
     signals: Optional[list[dict]] = None,
+    learned: str = "",
 ) -> list[dict]:
     """
     Map-Reduce approach to stay under TPM limits.
@@ -54,7 +55,7 @@ async def get_clip_suggestions(
     # Step 1 — Split into chunks of max 8 minutes each (larger chunks = fewer API calls)
     chunks = _chunk_transcript(transcript, chunk_minutes=8)
     if strategy is not None and strategy.pick_brief:
-        return await _strategy_picks(chunks, video_duration, provider, api_key, model, strategy, signals or [], progress)
+        return await _strategy_picks(chunks, video_duration, provider, api_key, model, strategy, signals or [], progress, learned)
 
     logger.info(f"Split transcript into {len(chunks)} chunks for processing")
 
@@ -93,7 +94,7 @@ async def get_clip_suggestions(
     return _validate_suggestions(final_clips, video_duration)
 
 
-async def _strategy_picks(chunks, video_duration, provider, api_key, model, strategy, signals, progress) -> list[dict]:
+async def _strategy_picks(chunks, video_duration, provider, api_key, model, strategy, signals, progress, learned: str = "") -> list[dict]:
     """
     Moment-first picking for a strategy with its own brief. The model scores each moment on the strategy's
     dimensions; the ranking and threshold happen in code (strategies.select), not in a second LLM pass.
@@ -104,19 +105,21 @@ async def _strategy_picks(chunks, video_duration, provider, api_key, model, stra
         progress("analyzing", 55 + (i / len(chunks) * 18), f"Looking for moments in part {i+1} of {len(chunks)}...")
         lo, hi = chunk[0]["start"], chunk[-1]["end"]
         events = [e for e in signals if lo <= e["t"] <= hi]
-        raw = await _call_provider_with_retry(provider, api_key, model, _build_moment_prompt(chunk, events, strategy))
+        raw = await _call_provider_with_retry(provider, api_key, model, _build_moment_prompt(chunk, events, strategy, learned))
         found.extend(_parse_llm_json(raw))
     lo_len, hi_len = strategy.length
     fitted = _filter_suggestions(found, video_duration, min_dur=3, target_min=lo_len, target_max=hi_len)
-    return sorted(strategies.select(strategy, fitted), key=lambda s: s["start"])
+    strategies.select(strategy, fitted)  # scores every pick and flags the ones to render ("selected")
+    return sorted(fitted, key=lambda s: s["start"])  # the whole pool; the caller renders the selected ones
 
 
-def _build_moment_prompt(chunk: list[dict], events: list[dict], strategy) -> str:
+def _build_moment_prompt(chunk: list[dict], events: list[dict], strategy, learned: str = "") -> str:
     dims = ", ".join(f'"{k}"' for k in strategy.score_weights)
     ev = "\n".join(f"[{e['t']:.1f}s] {e['kind']}" for e in events) or "(none detected)"
     lo, hi = strategy.length
+    lesson = f"\nWHAT HAS WORKED ON THIS CHANNEL (measured, use it as a tie-breaker, not a rule):\n{learned}\n" if learned else ""
     return f"""{strategy.pick_brief}
-
+{lesson}
 This section runs from {chunk[0]['start']:.0f}s to {chunk[-1]['end']:.0f}s. Timestamps are plain seconds.
 
 AUDIO AND PICTURE EVENTS (detected automatically; non-verbal moments live here):
@@ -126,7 +129,7 @@ TRANSCRIPT (may be sparse or missing for non-verbal moments):
 {_format_transcript(chunk)}
 
 Rules:
-- 0 to 3 moments. Only genuinely strong ones.
+- 0 to 5 moments. Score honestly: every moment you list is ranked, and only the strongest get made.
 - Each clip is {lo}-{hi} seconds: from just before the moment to just after its payoff.
 - Score each moment 1-10 on {dims}. Be strict: 7+ means you would replay it.
 - "context" = understandable with no explanation. "replay" = people would watch it twice or share it.

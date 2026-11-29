@@ -251,8 +251,10 @@ async def write_copy(*, copy_style: str, streamer: str, excerpt: str, reason: st
     return repair(best, streamer, used_titles, fallback_title) if best else None
 
 
-def hook_drawtext(hook: str, seconds: float = 1.5) -> tuple[str, str]:
-    """(drawtext filter, its text file). The caller deletes the file once ffmpeg has run."""
+def hook_drawtext(hook: str, seconds: float = 1.5, banner: bool = False) -> tuple[str, str]:
+    """(drawtext filter, its text file). The caller deletes the file once ffmpeg has run.
+    banner: keep it on screen the whole clip as a white bar on the facecam/gameplay seam (y=810), so a viewer
+    scrolling past at any second reads what the clip is about."""
     words, lines, line = hook.split(), [], ""
     for w in words:  # wrap at ~20 chars: fontsize 76 on a 1080-wide frame
         if line and len(line) + 1 + len(w) > 20:
@@ -263,6 +265,9 @@ def hook_drawtext(hook: str, seconds: float = 1.5) -> tuple[str, str]:
     lines.append(line)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tf:
         tf.write("\n".join(lines))  # textfile= sidesteps drawtext's escaping rules for quotes/colons
+    if banner:
+        return (f"drawtext=fontfile='{FONT}':textfile='{tf.name}':fontsize=66:fontcolor=black:line_spacing=10:"
+                f"box=1:boxcolor=white@0.96:boxborderw=22:x=(w-text_w)/2:y=810-text_h/2"), tf.name
     return (f"drawtext=fontfile='{FONT}':textfile='{tf.name}':fontsize=76:fontcolor=white:line_spacing=10:"
             f"box=1:boxcolor=black@0.72:boxborderw=26:x=(w-text_w)/2:y=860:enable='between(t,0,{seconds})'"), tf.name
 

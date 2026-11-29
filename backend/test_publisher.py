@@ -6,8 +6,9 @@ import asyncio
 import json
 import os
 import sys
+import subprocess
 import tempfile
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 tmp = tempfile.mkdtemp()
 os.environ["DB_PATH"] = os.path.join(tmp, "test.db")
@@ -20,6 +21,7 @@ from google.auth.exceptions import RefreshError  # noqa: E402
 from googleapiclient.errors import HttpError  # noqa: E402
 
 import database  # noqa: E402
+import ffbin  # noqa: E402
 import library  # noqa: E402
 import publisher  # noqa: E402
 import strategies  # noqa: E402
@@ -52,7 +54,8 @@ class FakeYT:
                 yt.inserts += 1
                 vid = f"vid{yt.inserts:03d}"
                 st = {**body["status"], "uploadStatus": "uploaded", **yt.force_status}
-                yt.videos_db[vid] = {"id": vid, "snippet": body["snippet"], "status": st}
+                yt.videos_db[vid] = {**body, "id": vid, "status": st}
+                yt.last_insert = {"part": part, "body": body, "file": media_body._filename}
                 return None, {"id": vid}
         return Req()
 
@@ -78,6 +81,8 @@ def http_error(code: int, reason: str) -> HttpError:
 
 yt = FakeYT()
 publisher.service_factory = lambda dest_id: yt
+alerts = []
+publisher.notify = lambda title, text: alerts.append((title, text))  # no real notifications from tests
 
 
 async def pub_of(clip_id: str, dest_id: str) -> dict:
@@ -139,6 +144,7 @@ async def main():
     assert yt.inserts == 1 and pb["status"] == "scheduled" and pb["upload_state"] == "done" and pb["upload_progress"] == 100
     assert v["status"]["privacyStatus"] == "private" and v["status"]["publishAt"] == publisher.publish_at_utc(pb["scheduled_at"], "Asia/Kolkata")
     assert "oc" + "s1"[:8] in v["snippet"]["tags"] and "#GTA6" in v["snippet"]["description"]
+    assert "paidProductPlacementDetails" not in v and not v["snippet"]["description"].startswith("#Ad")  # blanket permission: no campaign disclosure
     await publisher.tick()
     assert yt.inserts == 1  # nothing uploaded twice
 
@@ -266,6 +272,93 @@ async def main():
     before_calls = yt.inserts
     await publisher.tick()  # nothing changed: no re-upload
     assert yt.inserts == before_calls
+
+    # --- the J5B3jsACXJs incident: a published clip's row is put back to 'scheduled' with no video id by a direct write
+    # (the YouTube copy was deleted). The old approval was used up by the first upload, so nothing is uploaded.
+    del yt.videos_db[pb8["platform_video_id"]]
+    await library._exec("UPDATE publications SET status = 'scheduled', platform_video_id = '', upload_state = '', scheduled_at = ? WHERE id = ?",
+                        (now_slot, pb8["id"]))
+    before_calls = yt.inserts
+    await publisher.tick()
+    pb8 = await pub_of("s8", okapi["id"])
+    assert yt.inserts == before_calls and pb8["status"] == "not_uploaded" and "Approve the clip again" in pb8["error"], pb8
+    # the API can't queue an upload either; only approval can
+    try:
+        await library.api_set_publication("s8", okapi["id"], library.PublicationIn(status="scheduled", scheduled_at=now_slot))
+        raise AssertionError("PUT queued an upload without approval")
+    except library.HTTPException as e:
+        assert e.status_code == 409
+    # a person approving again does queue exactly one upload, and the channel is searched first (no duplicate)
+    await library.api_patch_clip("s8", library.ClipPatch(review_status="generated"))
+    await library.api_patch_clip("s8", library.ClipPatch(review_status="ready"))
+    assert (await pub_of("s8", okapi["id"]))["approved_at"]
+    await library._exec("UPDATE publications SET scheduled_at = ? WHERE id = ?", (now_slot, pb8["id"]))
+    await publisher.tick()
+    pb8 = await pub_of("s8", okapi["id"])
+    assert yt.inserts == before_calls + 1 and pb8["status"] == "published" and pb8["approved_at"] is None, pb8
+
+    # --- campaign-scoped rights: an in-scope clip uploads with the disclosure; an out-of-scope source of the same creator can't be approved
+    terms = {"name": "Kai GTA 6 Pool", "url": "https://contentrewards.com/c/campaigns/x", "joined": True, "scope": "Kai Cenat's GTA 6 streams",
+             "scope_pattern": r"\bgta\s*(6|vi)\b", "platforms": ["youtube"], "rules": "r", "rules_checked": True, "screenshot": {"path": "p", "sha256": "s"}}
+    camp = await library.api_create_channel(library.ChannelIn(name="Cenat", youtube_url="https://www.youtube.com/@kaicenat2", output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'campaign', usage_rights_evidence = 'url', usage_rights_terms = ? WHERE id = ?",
+                        (json.dumps(terms), camp["id"]))
+    await library.api_set_routes(camp["id"], library.RoutesIn(destination_ids=[okapi["id"]]))
+    await library._exec("INSERT INTO projects (id, youtube_url, title, status) VALUES ('pg', 'https://www.youtube.com/watch?v=ggggggggggg', 'PLAYING GTA 6 FOR THE FIRST TIME (PART 5)', 'done')")
+    await library._exec("UPDATE projects SET source_live_status = 'was_live' WHERE id = 'pg'")
+    await library._exec("INSERT INTO projects (id, youtube_url, title, status) VALUES ('pr', 'https://www.youtube.com/watch?v=rrrrrrrrrrr', 'Kai Cenat Returns To GTA RP...', 'done')")
+    await make_clip("g1", camp["id"], "streamer", project_id="pg")
+    await make_clip("g2", camp["id"], "streamer", project_id="pr")
+    g1 = os.path.join(tmp, "g1.mp4")
+    subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=360x640:d=6:r=30", "-f", "lavfi", "-i", "anullsrc=r=48000",
+                    "-shortest", "-c:v", "libx264", "-c:a", "aac", g1], check=True)
+    try:
+        await library.api_patch_clip("g2", library.ClipPatch(review_status="ready"))
+        raise AssertionError("out-of-scope source approved under a campaign")
+    except library.HTTPException as e:
+        assert e.status_code == 409 and "outside campaign" in e.detail, e.detail
+    await library.api_patch_clip("g1", library.ClipPatch(review_status="ready"))
+    await publisher.tick()
+    pg = await pub_of("g1", okapi["id"])
+    sent = yt.last_insert
+    assert pg["upload_state"] == "done" and pg["platform_video_id"], pg
+    assert "paidProductPlacementDetails" in sent["part"] and sent["body"]["paidProductPlacementDetails"] == {"hasPaidProductPlacement": True}
+    assert sent["body"]["snippet"]["description"].startswith("#Ad\n") and sent["file"] != g1 and not os.path.exists(sent["file"])
+    assert alerts == [], alerts  # non-campaign Shorts going public, and a campaign one only scheduled, raise no alert
+    # "publish now" on a campaign Short announces the 30-minute Content Rewards window, once
+    v = yt.videos_db[pg["platform_video_id"]]
+    held = dict(v["status"])
+    await library._exec("UPDATE publications SET scheduled_at = '2020-01-01 00:00' WHERE id = ?", (pg["id"],))
+    await publisher.tick()
+    await publisher.tick()
+    assert len(alerts) == 1 and "Kai GTA 6 Pool" in alerts[0][0] and pg["platform_video_id"] in alerts[0][1], alerts
+    assert (await pub_of("g1", okapi["id"]))["status"] == "published"
+    # YouTube releasing it at its own publishAt is announced too, with the deadline counted from that time
+    v["status"] = {**held, "privacyStatus": "public"}
+    await library._exec("UPDATE publications SET status = 'scheduled', yt_publish_at = '2020-01-01T10:00:00Z' WHERE id = ?", (pg["id"],))
+    await publisher.tick()
+    due = (datetime(2020, 1, 1, 10, 30, tzinfo=timezone.utc).astimezone()).strftime("%H:%M")
+    assert len(alerts) == 2 and alerts[1][0].endswith("by " + due), alerts
+    v["status"] = held  # back to scheduled for the next check
+    await library._exec("UPDATE publications SET status = 'scheduled', scheduled_at = ?, yt_publish_at = ? WHERE id = ?",
+                        (pg["scheduled_at"], pg["yt_publish_at"], pg["id"]))
+    # the disclosure is burned into the first seconds only
+    shown = publisher.disclosed_copy(g1, "check")
+    def top_max(path, t):
+        png = subprocess.run([ffbin.ffmpeg(), "-v", "error", "-ss", str(t), "-i", path, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+                             capture_output=True, check=True).stdout
+        from PIL import Image
+        import io
+        return max(Image.open(io.BytesIO(png)).convert("L").crop((0, 0, 360, 100)).getdata())
+    assert top_max(shown, 1) > 200 and top_max(shown, 5) < 40 and top_max(g1, 1) < 40
+    os.remove(shown)
+    # leaving the campaign (or it ending) closes the gate: the reschedule of the uploaded Short is not pushed
+    await library._exec("UPDATE channels SET usage_rights_terms = ? WHERE id = ?", (json.dumps({**terms, "joined": False}), camp["id"]))
+    v9 = yt.videos_db[pg["platform_video_id"]]
+    before_at = v9["status"]["publishAt"]
+    await library._exec("UPDATE publications SET scheduled_at = ? WHERE id = ?", (later, pg["id"]))
+    await publisher.tick()
+    assert v9["status"]["publishAt"] == before_at and "not active" in (await pub_of("g1", okapi["id"]))["error"]
 
     print("test_publisher: all checks passed")
 

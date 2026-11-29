@@ -8,7 +8,7 @@ import {
     listClips, listChannels, listDestinations, bulkStatus, thumbUrl, videoUrl, fmtDuration, fmtDate,
 } from "@/lib/library";
 import { ClipDrawer } from "@/components/library/ClipDrawer";
-import { StatusChip, PageHeader, ErrorBanner, inputCls, fieldCls, btnGhost } from "@/components/library/ui";
+import { StatusChip, PageHeader, ErrorBanner, inputCls, fieldCls, btnGhost, btnPrimary } from "@/components/library/ui";
 
 function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; selected: boolean; onToggle: () => void; onOpen: () => void }) {
     const [hover, setHover] = useState(false);
@@ -127,6 +127,23 @@ function LibraryInner() {
         }
     };
 
+    // One person's click approves what the review recommended; bulk-status still runs every approval and rights check.
+    const recommended = useMemo(() => (clips ?? []).filter((c) => c.recommended), [clips]);
+    const approveRecommended = async () => {
+        if (!window.confirm(`Approve ${recommended.length} recommended clip(s)?\n\n${recommended.map((c) => `• ${c.title}`).join("\n")}`)) return;
+        setBusy(true);
+        try {
+            const r = await bulkStatus(recommended.map((c) => c.id), "ready");
+            const skipped = Object.entries(r.skipped ?? {});
+            if (skipped.length) setError(`${skipped.length} clip(s) not approved: ${skipped[0][1].join("; ")}${skipped.length > 1 ? " …" : ""}`);
+            await load();
+        } catch (e) {
+            setError(`Approval failed: ${(e as Error).message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const toggle = (id: string) => setSelected((s) => {
         const n = new Set(s);
         n.has(id) ? n.delete(id) : n.add(id);
@@ -140,6 +157,11 @@ function LibraryInner() {
             <PageHeader
                 title="Library"
                 subtitle={clips ? `${clips.length} clip${clips.length === 1 ? "" : "s"}${anyFilter ? " match your filters" : ""}` : "Loading clips…"}
+                actions={recommended.length > 0 && (
+                    <button disabled={busy} onClick={approveRecommended} className={btnPrimary} title={recommended.map((c) => c.title).join("\n")}>
+                        <Check className="h-4 w-4" /> Approve recommended ({recommended.length})
+                    </button>
+                )}
             />
 
             {/* Filters */}

@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
 import time
 from datetime import datetime, timedelta
 from typing import Optional
@@ -37,6 +38,7 @@ from fastapi import APIRouter, HTTPException  # type: ignore
 from fastapi.responses import RedirectResponse  # type: ignore
 
 import database  # type: ignore
+import learning  # type: ignore
 import library  # type: ignore
 
 logger = logging.getLogger(__name__)
@@ -44,7 +46,13 @@ router = APIRouter()
 
 SECRETS = os.getenv("OPENCLIP_SECRETS_DIR") or os.path.join(library.ROOT, "secrets")  # tests point this at a temp dir
 CLIENT_FILE = os.path.join(SECRETS, "client_secret.json")
-SCOPES = ["https://www.googleapis.com/auth/youtube"]  # upload + list + update (needed to revoke/verify)
+SCOPES = ["https://www.googleapis.com/auth/youtube",  # upload + list + update (needed to revoke/verify)
+          "https://www.googleapis.com/auth/yt-analytics.readonly"]  # retention/shares/subs for learning.py; read-only
+# Google lets people untick a scope on the consent screen; without this oauthlib rejects the token ("Scope has changed")
+# instead of connecting with what was granted. _analytics() then simply finds no analytics scope.
+os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+STATS_EVERY = timedelta(hours=6)
+_stats_at: Optional[datetime] = None
 REDIRECT = os.getenv("OAUTH_REDIRECT", "http://127.0.0.1:8000/api/oauth/callback")
 UI = os.getenv("UI_URL", "http://localhost:3300")
 MAX_ATTEMPTS = 5
@@ -71,20 +79,43 @@ def publish_at_utc(scheduled_at: str, tz: str) -> str:
     return local.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def video_body(clip: dict, publish_at: Optional[str]) -> dict:
-    """YouTube metadata from the clip. Hashtags go at the end of the description (YouTube reads them there)."""
+DISCLOSURE = "#Ad"  # an accepted wording in Content Rewards' FTC guide (6.1); "#Spon"/"#Collab" are not
+
+
+def video_body(clip: dict, publish_at: Optional[str], paid: bool = False) -> dict:
+    """YouTube metadata from the clip. Hashtags go at the end of the description (YouTube reads them there).
+    paid (a campaign clip): disclosure at the top of the description plus YouTube's paid-promotion flag (Content Rewards FTC guide 4.3, 5.4)."""
     desc = f"{clip['description']}\n\n{' '.join(clip['hashtags'])}".strip()
+    if paid:
+        desc = f"{DISCLOSURE}\n\n{desc}"
     tags, total = [], 0
     for t in [*clip["keywords"], marker(clip["id"])][::-1]:  # the marker must survive the 500-char cap
         if total + len(t) + 1 <= 480:
             tags.insert(0, t)
             total += len(t) + 1
     status = {"privacyStatus": "private", "publishAt": publish_at} if publish_at else {"privacyStatus": "public"}
-    return {
+    body = {
         "snippet": {"title": clip["title"][:100], "description": desc[:4900], "tags": tags, "categoryId": CATEGORY_GAMING,
                     "defaultLanguage": "en", "defaultAudioLanguage": "en"},  # ponytail: every source is English; per-channel field when one isn't
         "status": {**status, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": False},
     }
+    if paid:
+        body["paidProductPlacementDetails"] = {"hasPaidProductPlacement": True}
+    return body
+
+
+def disclosed_copy(path: str, clip_id: str) -> str:
+    """Content Rewards Creator Terms 12.9: a paid clip's disclosure "must appear at the beginning of the video". Burned into an upload copy."""
+    import captioner  # type: ignore
+    import ffbin  # type: ignore
+    out = os.path.join(library.ROOT, "tmp", f"disclosed-{clip_id}.mp4")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    font = os.path.join(captioner.FONTS_DIR, "Anton-Regular.ttf")
+    vf = (f"drawtext=fontfile='{font}':text='{DISCLOSURE}':fontsize=h/14:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=20:"
+          f"x=(w-tw)/2:y=h*0.035:enable='lt(t,4)'")
+    subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-i", path, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-c:a", "copy", "-movflags", "+faststart", out], check=True, capture_output=True, timeout=900)
+    return out
 
 
 def classify_error(e: Exception) -> tuple[str, str]:
@@ -120,17 +151,50 @@ def backoff(attempts: int) -> timedelta:
 # YouTube client
 # ---------------------------------------------------------------------------
 
-def _service(dest_id: str):
-    if service_factory:
-        return service_factory(dest_id)
+def _creds(dest_id: str):
     from google.oauth2.credentials import Credentials  # type: ignore
     from google.auth.transport.requests import Request  # type: ignore
-    from googleapiclient.discovery import build  # type: ignore
-    creds = Credentials.from_authorized_user_file(token_path(dest_id), SCOPES)
+    # The token's own granted scopes, not SCOPES: a channel connected before a scope was added keeps working
+    # (asking for a scope it never granted would make the refresh fail).
+    creds = Credentials.from_authorized_user_file(token_path(dest_id))
     if not creds.valid:
         creds.refresh(Request())  # RefreshError -> "reconnect"
         _write_token(dest_id, creds.to_json())
-    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+    return creds
+
+
+def _service(dest_id: str):
+    if service_factory:
+        return service_factory(dest_id)
+    from googleapiclient.discovery import build  # type: ignore
+    return build("youtube", "v3", credentials=_creds(dest_id), cache_discovery=False)
+
+
+def _analytics(dest_id: str):
+    """YouTube Analytics client, or None when this channel hasn't granted the read-only analytics scope."""
+    if service_factory:
+        return None
+    from googleapiclient.discovery import build  # type: ignore
+    creds = _creds(dest_id)
+    return build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False) if learning.ANALYTICS_SCOPE in (creds.scopes or []) else None
+
+
+async def refresh_stats() -> None:
+    """Latest performance of every published video, for learning.py. Counts and errors only are logged, never responses."""
+    for d in await library._rows("SELECT id, name FROM destinations"):
+        if not (service_factory or os.path.exists(token_path(d["id"]))):
+            continue
+        pubs = await library._rows(
+            """SELECT platform_video_id, destination_id, clip_id, substr(COALESCE(scheduled_at, updated_at), 1, 10) AS published
+               FROM publications WHERE destination_id = ? AND status = 'published' AND platform_video_id IS NOT NULL""", (d["id"],))
+        if not pubs:
+            continue
+        try:
+            rows = await asyncio.to_thread(learning.fetch_stats, _service(d["id"]), _analytics(d["id"]), pubs)
+            await learning.save_stats(rows)
+            logger.info("Stats for %s: %d of %d published videos updated", d["name"], len(rows), len(pubs))
+        except Exception as e:
+            logger.warning("Stats refresh failed for %s: %s", d["name"], type(e).__name__)
 
 
 def _write_token(dest_id: str, data: str) -> None:
@@ -169,7 +233,7 @@ def _set_progress(pub_id: str, pct: int) -> None:
 def upload_video(yt, path: str, body: dict, pub_id: str) -> str:
     from googleapiclient.http import MediaFileUpload  # type: ignore
     media = MediaFileUpload(path, mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
-    req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+    req = yt.videos().insert(part=",".join(body), body=body, media_body=media)
     resp = None
     while resp is None:
         status, resp = req.next_chunk()
@@ -179,9 +243,9 @@ def upload_video(yt, path: str, body: dict, pub_id: str) -> str:
     return resp["id"]
 
 
-def verify(yt, video_id: str, publish_at: Optional[str]) -> dict:
-    """An API 200 isn't proof: read the video back and check it's there with the privacy/schedule we asked for."""
-    items = yt.videos().list(part="status,processingDetails", id=video_id).execute().get("items", [])
+def verify(yt, video_id: str, publish_at: Optional[str], paid: bool = False) -> dict:
+    """An API 200 isn't proof: read the video back and check it's there with the privacy/schedule (and paid flag) we asked for."""
+    items = yt.videos().list(part="status,processingDetails" + (",paidProductPlacementDetails" if paid else ""), id=video_id).execute().get("items", [])
     if not items:
         raise RuntimeError(f"uploaded video {video_id} is not visible on the channel")
     st = items[0]["status"]
@@ -189,7 +253,36 @@ def verify(yt, video_id: str, publish_at: Optional[str]) -> dict:
         raise RuntimeError(f"YouTube {st['uploadStatus']} the video: {st.get('rejectionReason') or st.get('failureReason')}")
     if publish_at and (st.get("privacyStatus") != "private" or (st.get("publishAt") or "")[:16] != publish_at[:16]):
         raise RuntimeError(f"video {video_id} is {st.get('privacyStatus')} with publishAt {st.get('publishAt')}, expected private until {publish_at}")
+    if paid and not (items[0].get("paidProductPlacementDetails") or {}).get("hasPaidProductPlacement"):
+        raise RuntimeError(f"video {video_id} is missing YouTube's paid-promotion flag, which the campaign's disclosure rules require")
     return st
+
+
+def notify(title: str, text: str) -> None:
+    """A macOS notification with a sound; the text goes in as argv, so no quoting to get wrong."""
+    subprocess.Popen(["osascript", "-e", "on run argv", "-e", 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"',
+                      "-e", "end run", title, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def go_live_alert(clip: dict, vid: str, live_at: datetime) -> None:
+    """A campaign Short just went public: Content Rewards wants it submitted within 30 minutes of that, so say so now."""
+    terms = library.campaign_terms(clip)
+    if not terms:
+        return
+    due = (live_at.astimezone() + timedelta(minutes=30)).strftime("%H:%M")
+    logger.warning("Campaign Short %s is public: submit https://www.youtube.com/shorts/%s to %s by %s", clip["id"], vid, terms["name"], due)
+    try:
+        notify(f"Submit to {terms['name']} by {due}", f"{clip['title']} is live: youtube.com/shorts/{vid}")
+    except OSError as e:  # the log line above still carries it
+        logger.error("Couldn't show the go-live notification: %s", e)
+
+
+async def _alert_public(pb: dict, live_at: datetime) -> None:
+    try:
+        clip = await library.get_library_clip(pb["clip_id"])
+    except HTTPException:  # clip deleted since: nothing to submit
+        return
+    go_live_alert(clip, pb["platform_video_id"], live_at)
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +293,7 @@ async def _due() -> list[dict]:
     return await library._rows(
         """SELECT pb.*, d.timezone, d.name AS destination_name FROM publications pb
            JOIN destinations d ON d.id = pb.destination_id JOIN clips c ON c.id = pb.clip_id
-           WHERE pb.status = 'scheduled' AND pb.platform_video_id = '' AND c.review_status = 'ready'
+           WHERE pb.status = 'scheduled' AND pb.platform_video_id = '' AND c.review_status = 'ready' AND pb.approved_at IS NOT NULL
              AND pb.scheduled_at IS NOT NULL AND (pb.next_attempt_at IS NULL OR pb.next_attempt_at <= ?)
            ORDER BY pb.scheduled_at""", (library.now(),))
 
@@ -218,8 +311,18 @@ async def _fail_or_retry(pb: dict, e: Exception) -> None:
                         (msg, attempts, (datetime.now() + wait).isoformat(sep=" ", timespec="seconds"), library.now(), pb["id"]))
 
 
+async def unapproved_slots() -> None:
+    """A not-yet-uploaded slot that no approval created (an edited row, a script, an old schedule): take it back, visibly."""
+    await library._exec(
+        """UPDATE publications SET status = 'not_uploaded', scheduled_at = NULL,
+           error = 'Not uploaded: this slot was not set by an approval. Approve the clip again to publish it.', updated_at = ?
+           WHERE status = 'scheduled' AND platform_video_id = '' AND approved_at IS NULL""", (library.now(),))
+
+
 async def upload_one(pb: dict) -> None:
     clip = await library.get_library_clip(pb["clip_id"])
+    if not pb.get("approved_at"):  # _due already requires it; re-checked here because every path that uploads goes through this
+        return
     if clip["review_status"] != "ready" or library.approval_problems(clip):  # re-check at the last moment
         await library._exec("UPDATE publications SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
                             ("no longer passes approval: " + "; ".join(library.approval_problems(clip) or ["not approved"]), library.now(), pb["id"]))
@@ -229,30 +332,35 @@ async def upload_one(pb: dict) -> None:
         await library._exec("UPDATE publications SET status = 'not_uploaded', scheduled_at = NULL, error = ?, updated_at = ? WHERE id = ?",
                             (why, library.now(), pb["id"]))
         return
+    paid = library.campaign_terms(clip) is not None  # published under a paid campaign: its disclosure rules apply
     tz = pb["timezone"] or library.LOCAL_TZ
     future = pb["scheduled_at"] > (library.local_now(tz) + timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")
     publish_at = publish_at_utc(pb["scheduled_at"], tz) if future else None
     # any earlier attempt may have reached YouTube (even one that failed verification): look before uploading again
-    resumed = pb["upload_state"] == "uploading" or pb["attempts"] > 0 or pb["upload_progress"] > 0
     await library._exec("UPDATE publications SET upload_state = 'uploading', upload_progress = 0, updated_at = ? WHERE id = ?", (library.now(), pb["id"]))
     try:
         yt = await asyncio.to_thread(_service, pb["destination_id"])
-        vid = await asyncio.to_thread(find_existing, yt, clip["id"]) if resumed else None
+        vid = await asyncio.to_thread(find_existing, yt, clip["id"])  # always: an earlier attempt or copy may be on the channel (3 quota units)
         if vid:
             logger.info("Adopting existing upload %s for clip %s (no duplicate upload)", vid, clip["id"])
         else:
-            vid = await asyncio.to_thread(upload_video, yt, clip["abs_path"], video_body(clip, publish_at), pb["id"])
-        st = await asyncio.to_thread(verify, yt, vid, publish_at)
+            path = await asyncio.to_thread(disclosed_copy, clip["abs_path"], clip["id"]) if paid else clip["abs_path"]
+            vid = await asyncio.to_thread(upload_video, yt, path, video_body(clip, publish_at, paid), pb["id"])
+            if paid:
+                os.remove(path)
+        st = await asyncio.to_thread(verify, yt, vid, publish_at, paid)
     except Exception as e:
         await _fail_or_retry(pb, e)
         return
     published = st.get("privacyStatus") == "public"
     await library._exec(
         """UPDATE publications SET platform_video_id = ?, url = ?, upload_date = ?, status = ?, upload_state = 'done',
-           error = NULL, next_attempt_at = NULL, yt_publish_at = ?, updated_at = ? WHERE id = ?""",
+           error = NULL, next_attempt_at = NULL, yt_publish_at = ?, approved_at = NULL, updated_at = ? WHERE id = ?""",
         (vid, f"https://www.youtube.com/shorts/{vid}", library.now()[:10], "published" if published else "scheduled",
          publish_at or "public", library.now(), pb["id"]))
     logger.info("Uploaded clip %s to %s as %s (%s)", clip["id"], pb["destination_name"], vid, "public" if published else f"scheduled {publish_at}")
+    if published:
+        go_live_alert(clip, vid, datetime.now())
 
 
 def expected_publish(scheduled_at: str, tz: str) -> str:
@@ -267,9 +375,11 @@ async def sync_schedules() -> None:
     Compares against yt_publish_at, which we store at upload, so this costs no quota until something changed.
     """
     rows = await library._rows("""SELECT pb.*, d.timezone, c.channel_id, ch.name AS channel_name, ch.usage_rights AS source_rights,
-                                         ch.usage_rights_evidence AS source_rights_evidence
+                                         ch.usage_rights_evidence AS source_rights_evidence, ch.usage_rights_terms AS source_rights_terms,
+                                         p.title AS source_title, p.kind AS source_kind, p.source_live_status
                                   FROM publications pb JOIN destinations d ON d.id = pb.destination_id
                                   JOIN clips c ON c.id = pb.clip_id LEFT JOIN channels ch ON ch.id = c.channel_id
+                                  LEFT JOIN projects p ON p.id = c.project_id
                                   WHERE pb.status = 'scheduled' AND pb.platform_video_id != '' AND pb.upload_state = 'done'
                                     AND pb.yt_publish_at IS NOT NULL AND pb.scheduled_at IS NOT NULL AND c.review_status = 'ready'""")
     for pb in rows:
@@ -298,6 +408,8 @@ async def sync_schedules() -> None:
         await library._exec("UPDATE publications SET yt_publish_at = ?, status = ?, error = NULL, updated_at = ? WHERE id = ?",
                             (want, "published" if want == "public" else "scheduled", library.now(), pb["id"]))
         logger.info("Rescheduled %s on YouTube: %s", pb["platform_video_id"], want)
+        if want == "public":
+            await _alert_public(pb, datetime.now())
 
 
 async def confirm_published() -> None:
@@ -319,6 +431,8 @@ async def confirm_published() -> None:
                                 ("the video is no longer on YouTube (deleted or removed)", library.now(), pb["id"]))
         elif items[0]["status"].get("privacyStatus") == "public":
             await library._exec("UPDATE publications SET status = 'published', error = NULL, updated_at = ? WHERE id = ?", (library.now(), pb["id"]))
+            at = pb["yt_publish_at"] or ""  # when YouTube released it, not when this tick noticed
+            await _alert_public(pb, datetime.fromisoformat(at.replace("Z", "+00:00")) if at[:2] == "20" else datetime.now())
         elif pb["scheduled_at"] and pb["scheduled_at"] < (now_local - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M"):
             # fail loudly: YouTube should have released it by now
             await library._exec("UPDATE publications SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
@@ -344,12 +458,17 @@ async def revoke_unapproved() -> None:
 
 async def tick() -> None:
     await revoke_unapproved()
+    await unapproved_slots()
     connected = {d["id"] for d in await library._rows("SELECT id FROM destinations") if service_factory or os.path.exists(token_path(d["id"]))}
     for pb in await _due():
         if pb["destination_id"] in connected:
             await upload_one(pb)
     await sync_schedules()
     await confirm_published()
+    global _stats_at
+    if _stats_at is None or datetime.now() - _stats_at >= STATS_EVERY:
+        _stats_at = datetime.now()
+        await refresh_stats()
 
 
 async def _loop() -> None:

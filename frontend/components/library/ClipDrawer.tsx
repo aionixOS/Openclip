@@ -90,7 +90,14 @@ function WhyPanel({ clip, onChanged }: { clip: LibraryClip; onChanged: (c: Libra
                     (notes.sfx as string[] | undefined)?.length ? `sfx ${(notes.sfx as string[]).map((s) => s.replace(".wav", "")).join(", ")}` : "no sfx",
                     notes.dead_air_removed_s ? `${notes.dead_air_removed_s}s dead air cut` : null].filter(Boolean).join(" · ") : null)}
                 {row("Effects", ((notes.effects as { t: number; type: string; name?: string; d?: number }[] | undefined) ?? [])
-                    .map((e) => `${e.type === "emoji" ? e.name : e.type === "sfx" ? `${e.name} sound` : e.type === "insert" ? `insert ${e.name}` : `${e.type} ${e.d}s`} at ${e.t.toFixed(1)}s`).join(" · ") || null)}
+                    .map((e) => `${e.type === "emoji" ? e.name : e.type === "sfx" ? `${e.name} sound` : e.type === "insert" ? `insert ${e.name}` : e.type === "caption" ? e.name : `${e.type}${e.d ? ` ${e.d}s` : ""}`} at ${e.t.toFixed(1)}s`).join(" · ") || null)}
+                {row("Review", clip.review_verdict && `${clip.review_verdict.verdict}${clip.review_verdict.current ? "" : " (clip changed since; review again)"} · ${clip.review_verdict.reasons.join(" · ")} · ${clip.review_verdict.by}`)}
+                {row("Quality check", (() => {
+                    const q = notes.qa as { ok: boolean; findings: { level: string; message: string }[] } | undefined;
+                    if (!q) return null;
+                    const shown = q.findings.filter((f) => f.level !== "info");
+                    return shown.length ? `${q.ok ? "" : "FAILED · "}${shown.map((f) => f.message).join(" · ")}` : "no issues found";
+                })())}
                 {row("Audio", clip.audio_note)}
             </dl>
             {clip.warnings?.length > 0 && (

@@ -39,7 +39,7 @@ class RepairError(RuntimeError):
 def fetch_section(url: str, start: float, end: float, out: str) -> float:
     """Download [start-PAD, end+PAD] of a YouTube video. Returns where the clip starts inside the file."""
     a = max(0.0, start - PAD)
-    r = subprocess.run([YTDLP, "-q", "--no-warnings", "--js-runtimes", "node", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]",
+    r = subprocess.run([YTDLP, "-q", "--no-warnings", "--js-runtimes", "node", "--ffmpeg-location", os.path.dirname(ffbin.ffmpeg()), "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]",
                         "--download-sections", f"*{a:.2f}-{end + PAD:.2f}", "--force-keyframes-at-cuts",
                         "--merge-output-format", "mp4", "-o", out, url], capture_output=True, text=True, timeout=900)
     if r.returncode != 0 or not os.path.exists(out):
@@ -91,7 +91,7 @@ async def repair_clip(clip_id: str, source: Optional[str] = None, source_offset:
         style = strat.caption_style or (channel or {}).get("caption_style") or "viral_word"
         r = await asyncio.to_thread(render.render_clip, src, s0, s0 + dur, out, layout=strat.layout, transcript=tx,
                                     caption_style=style if talky else None, hook=copy["hook"] if strat.burn_hook else None,
-                                    sfx=strat.sfx, min_silence=strat.min_silence)
+                                    sfx=strat.sfx, min_silence=strat.min_silence, banner=strat.banner, face_open=strat.face_open)
         if r is None:
             raise RepairError("no facecam found in this footage, so it can't get the facecam layout")
         # 5. swap the file in, keep the old one

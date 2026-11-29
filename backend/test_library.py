@@ -1,5 +1,7 @@
 """Self-check for the library/production logic. Run: .venv/bin/python test_library.py"""
 import asyncio
+import base64
+import json
 import os
 import sys
 import tempfile
@@ -127,7 +129,7 @@ async def db_flow():
     clip = await library.api_set_publication("c1", b["id"], library.PublicationIn(status="uploaded"))
     by = {p["destination_name"]: p["status"] for p in clip["publications"]}
     assert by == {"Channel A": "published", "Channel B": "uploaded"}, by  # independent records
-    clip = await library.api_set_publication("c1", b["id"], library.PublicationIn(status="scheduled"))
+    clip = await library.api_set_publication("c1", b["id"], library.PublicationIn(status="failed"))  # ('scheduled' is approval-only now)
     assert len(clip["publications"]) == 2 and clip["status"] == "published"  # upsert, no duplicates
     assert clip["title"] and clip["description"] and clip["hashtags"] and clip["keywords"]
     # failed jobs are retried by the next run, up to MAX_ATTEMPTS
@@ -186,4 +188,154 @@ async def db_flow():
 
 
 asyncio.run(db_flow())
+
+
+async def live_first():
+    """Live clips take the earliest slots, newer streams first; displaced Shorts move to later slots, never off the schedule."""
+    real_now = library.local_now
+    library.local_now = lambda tz: datetime(2026, 11, 22, 9, 0)
+    ch = await library.api_create_channel(library.ChannelIn(name="Streamer", youtube_url="https://www.youtube.com/@streamer", output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'permission', usage_rights_evidence = 'test fixture' WHERE id = ?", (ch["id"],))
+    d = await library.api_create_destination(library.DestinationIn(name="Slots", slots="12:00,18:00"))
+    for pid, kind, at in [("vod", "vod", "2026-11-21 20:00:00"), ("old", "live", "2026-11-20 17:00:00"),
+                          ("new", "live", "2026-11-22 04:00:00"), ("newer", "live", "2026-11-22 05:00:00")]:
+        await library._exec("INSERT INTO projects (id, youtube_url, status, kind, queued_at) VALUES (?, 'https://www.youtube.com/watch?v=ccccccccccc', 'done', ?, ?)",
+                            (pid, kind, at))
+
+    async def approve(cid, pid):
+        f = os.path.join(tmp, cid + ".mp4"); open(f, "w").close()
+        await library.register_clip(clip_id=cid, project_id=pid, channel_id=ch["id"], abs_path=f, thumbnail_path=None, start=0, end=60,
+                                    meta=m, reason="", viral_score=8, face_count=1, layout_mode="facecam_stacked", caption_style="viral_word")
+        await library._exec("INSERT INTO publications (id, clip_id, destination_id, status, updated_at) VALUES (?, ?, ?, 'not_uploaded', ?)",
+                            (cid + "-pub", cid, d["id"], library.now()))
+        await library._exec("UPDATE clips SET review_status = 'ready' WHERE id = ?", (cid,))
+        await library._apply_review(cid, "ready")
+
+    async def slots():
+        rows = await library._rows("SELECT clip_id, scheduled_at, status, platform_video_id, approved_at FROM publications WHERE destination_id = ?", (d["id"],))
+        assert all(r["status"] in ("scheduled", "published") and r["scheduled_at"] and r["approved_at"] for r in rows), rows  # nothing dropped
+        assert len({r["scheduled_at"] for r in rows}) == len(rows), rows  # no two Shorts share a slot
+        return {r["clip_id"]: r["scheduled_at"][5:] for r in rows}, {r["clip_id"]: r["platform_video_id"] for r in rows}
+
+    await approve("V1", "vod"); await approve("V2", "vod")
+    assert (await slots())[0] == {"V1": "11-22 12:00", "V2": "11-22 18:00"}  # VODs never bump each other
+    await approve("L0", "old")
+    assert (await slots())[0] == {"L0": "11-22 12:00", "V1": "11-23 12:00", "V2": "11-22 18:00"}  # live beats VOD
+    await library._exec("UPDATE publications SET platform_video_id = 'yt-V2', yt_publish_at = 'x', upload_state = 'done' WHERE clip_id = 'V2'")
+    await approve("N1", "new")  # newer stream: takes 12:00; L0 takes V2's 18:00; uploaded V2 moves on, keeping its video
+    assert (await slots()) == ({"N1": "11-22 12:00", "L0": "11-22 18:00", "V1": "11-23 12:00", "V2": "11-23 18:00"},
+                               {"N1": "", "L0": "", "V1": "", "V2": "yt-V2"}), await slots()
+    await approve("N2", "new")  # same stream as N1: doesn't take N1's slot
+    assert (await slots())[0] == {"N1": "11-22 12:00", "N2": "11-22 18:00", "L0": "11-23 12:00", "V1": "11-24 12:00", "V2": "11-23 18:00"}
+    library.local_now = lambda tz: datetime(2026, 11, 22, 11, 55)
+    await approve("N3", "newer")  # a slot 5 minutes away is locked, even for a newer stream
+    assert (await slots())[0] == {"N1": "11-22 12:00", "N3": "11-22 18:00", "N2": "11-23 12:00", "L0": "11-23 18:00", "V1": "11-24 12:00", "V2": "11-24 18:00"}
+    # never moved: a published row, an upload whose YouTube time we don't know, an upload whose source has no rights (the move couldn't reach YouTube)
+    norights = await library.api_create_channel(library.ChannelIn(name="No Rights", youtube_url="https://www.youtube.com/@norights", output_dir=tmp))
+    await library._exec("UPDATE publications SET status = 'published' WHERE clip_id = 'V1'")
+    await library._exec("UPDATE publications SET platform_video_id = 'yt-L0', upload_state = 'done' WHERE clip_id = 'L0'")
+    await library._exec("UPDATE clips SET channel_id = ? WHERE id = 'V2'", (norights["id"],))
+    await library._exec("INSERT INTO projects (id, youtube_url, status, kind, queued_at) VALUES ('newest', 'https://www.youtube.com/watch?v=ccccccccccc', 'done', 'live', '2026-11-22 06:00:00')")
+    await approve("N4", "newest")
+    assert (await slots())[0] == {"N1": "11-22 12:00", "N4": "11-22 18:00", "N3": "11-23 12:00", "L0": "11-23 18:00", "V1": "11-24 12:00", "V2": "11-24 18:00",
+                                  "N2": "11-25 12:00"}, await slots()
+    library.local_now = real_now
+
+
+asyncio.run(live_first())
+
+# campaign-scoped rights: only the campaign's scope, only while active, fail closed on anything missing
+GTA6 = r"\bgta\s*(6|vi)\b|\bgrand\s+theft\s+auto\s+(6|vi)\b"
+terms = {"name": "Kai Cenat - $10,000 GTA 6 Pool", "url": "https://contentrewards.com/c/campaigns/x", "joined": True, "scope": "Kai Cenat's GTA 6 streams",
+         "scope_pattern": GTA6, "platforms": ["instagram", "tiktok", "x", "youtube"], "rules": "r", "rules_checked": True, "screenshot": {"path": "p", "sha256": "s"}}
+kai = {"channel_id": "kai", "channel_name": "Kai Cenat", "source_rights": "campaign", "source_rights_evidence": "url", "source_rights_terms": json.dumps(terms),
+       "source_kind": "vod", "source_live_status": "was_live"}
+ok = lambda **kw: library.source_rights_ok({**kai, **kw})[0]
+for t in ["PLAYING GTA 6 FOR THE FIRST TIME (PART 4)", "🌴PLAYING GTA 6 FOR THE FIRST TIME🌴 (DAY 2)", "FINDING EVERY EASTER EGG IN GTA 6", "BEATING GTA VI *FINALE*"]:
+    assert ok(source_title=t), t
+for t in ["Kai Cenat Returns To GTA RP...", "I Took Big Smoke To McDonald’s In Real Life", "Every 2026 Streamer Award Kai Cenat Won", "GTA 5 heist", "GTA 60 fps", "", None]:
+    assert not ok(source_title=t), t
+assert "outside campaign" in library.source_rights_ok({**kai, "source_title": "GTA RP"})[1]
+# streams only: an edited upload titled GTA 6 isn't stream footage; a live capture is
+assert not ok(source_title="How I Filmed My GTA 6 Trailer", source_live_status="not_live")
+assert not ok(source_title="PLAYING GTA 6", source_live_status=None) and "only covers streams" in library.source_rights_ok({**kai, "source_title": "GTA 6", "source_live_status": None})[1]
+assert ok(source_title="EXPLORING GTA 6", source_kind="live", source_live_status=None)
+assert library.source_rights_ok({**kai, "source_title": "edit GTA 6", "source_live_status": "not_live",
+                                 "source_rights_terms": json.dumps({**terms, "streams_only": False})})[0]  # a campaign that covers uploads too
+for bad in [{**terms, "joined": False}, {**terms, "rules_checked": False}, {**terms, "platforms": ["tiktok"]}, {k: v for k, v in terms.items() if k != "scope_pattern"},
+            {**terms, "scope_pattern": "("}]:
+    assert not ok(source_title="PLAYING GTA 6", source_rights_terms=json.dumps(bad)), bad
+assert not ok(source_title="PLAYING GTA 6", source_rights_terms="") and not ok(source_title="PLAYING GTA 6", source_rights_terms="{bad")
+assert library.campaign_terms({**kai, "source_title": "PLAYING GTA 6"})["name"] == terms["name"]
+assert library.campaign_terms({**kai, "source_title": "GTA RP"}) is None
+assert library.campaign_terms({**kai, "source_rights": "permission", "source_title": "PLAYING GTA 6"}) is None  # blanket rights: no campaign rules
+
+
+async def campaign_record():
+    class Req:
+        scope = {"oc_principal": "ui"}
+    ch = await library.api_create_channel(library.ChannelIn(name="Kai Campaign", youtube_url="https://www.youtube.com/@kaicampaign", output_dir=tmp))
+    png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+    good = library.CampaignIn(name=terms["name"], url=terms["url"], joined=True, scope=terms["scope"], scope_pattern=GTA6,
+                              platforms=["youtube", "tiktok", "instagram", "x"], rules="Clip Kai Cenat's GTA 6 streams", rules_checked=True, screenshot=png)
+    for bad, word in [({"screenshot": ""}, "screenshot"), ({"screenshot": "data:image/png;base64,AAAA"}, "PNG"), ({"scope_pattern": "("}, "regex"),
+                      ({"scope_pattern": ".*"}, "not everything"), ({"platforms": ["myspace"]}, "platforms"), ({"url": "ftp://x"}, "https"), ({"rules": " "}, "rules")]:
+        try:
+            await library.api_set_rights(ch["id"], library.RightsIn(usage_rights="campaign", campaign=good.model_copy(update=bad)), Req())
+            raise AssertionError(f"accepted {bad}")
+        except library.HTTPException as e:
+            assert e.status_code == 400 and word in e.detail, (bad, e.detail)
+    try:
+        await library.api_set_rights(ch["id"], library.RightsIn(usage_rights="campaign"), Req())
+        raise AssertionError("campaign without details accepted")
+    except library.HTTPException as e:
+        assert e.status_code == 400
+    saved = await library.api_set_rights(ch["id"], library.RightsIn(usage_rights="campaign", campaign=good), Req())
+    t = json.loads(saved["usage_rights_terms"])
+    assert saved["usage_rights"] == "campaign" and terms["url"] in saved["usage_rights_evidence"] and t["screenshot"]["sha256"][:12] in saved["usage_rights_evidence"]
+    assert os.path.exists(os.path.join(library.ROOT, t["screenshot"]["path"])) and t["platforms"] == ["instagram", "tiktok", "x", "youtube"]
+    os.remove(os.path.join(library.ROOT, t["screenshot"]["path"]))
+    again = await library.api_set_rights(ch["id"], library.RightsIn(usage_rights="campaign", campaign=good.model_copy(update={"screenshot": "", "joined": False})), Req())
+    assert json.loads(again["usage_rights_terms"])["screenshot"] == t["screenshot"]  # re-saving keeps the screenshot on file
+    blanket = await library.api_set_rights(ch["id"], library.RightsIn(usage_rights="permission", evidence="email"), Req())
+    assert blanket["usage_rights_terms"] == ""  # switching away drops the campaign terms
+
+
+asyncio.run(campaign_record())
+
+
+async def verdicts():
+    """Approve recommended offers only clips a review approved, unchanged since, passing every check; a reject rejects."""
+    ch = await library.api_create_channel(library.ChannelIn(name="Verdict Streamer", youtube_url="https://www.youtube.com/@verdicts", output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'permission', usage_rights_evidence = 'test fixture' WHERE id = ?", (ch["id"],))
+    good = {**m, "title": "Verdict Streamer loses it", "hook": "he did not see that", "hashtags": ["#VerdictStreamer", "#GTA6", "#Shorts"]}
+    for cid in ("va", "vb", "vc"):
+        f = os.path.join(tmp, cid + ".mp4"); open(f, "w").write(cid)
+        await library.register_clip(clip_id=cid, project_id="p1", channel_id=ch["id"], abs_path=f, thumbnail_path=None, start=0, end=60,
+                                    meta=good, reason="", viral_score=8, face_count=1, layout_mode="facecam_stacked", caption_style="viral_word")
+    rec = lambda c: (c["recommended"], c["review_verdict"] and c["review_verdict"]["current"])
+    c = await library.record_verdict("va", "approve", ["strong moment"], "test")
+    assert c["approval_problems"] == [] and rec(c) == (True, True), (c["approval_problems"], rec(c))
+    await library._exec("UPDATE clips SET title = 'Verdict Streamer loses it again' WHERE id = 'va'")  # edited after review
+    assert rec(await library.get_library_clip("va")) == (False, False)
+    c = await library.record_verdict("va", "approve", ["re-reviewed"], "test")
+    assert rec(c) == (True, True)
+    open(c["abs_path"], "a").write("re-rendered")  # file changed after review
+    assert rec(await library.get_library_clip("va")) == (False, False)
+    c = await library.record_verdict("vb", "reject", ["weak"], "test")
+    assert c["review_status"] == "rejected" and not c["recommended"]
+    await library._exec("UPDATE clips SET hook = NULL WHERE id = 'vc'")  # fails an approval check
+    c = await library.record_verdict("vc", "approve", ["looked fine"], "test")
+    assert not c["recommended"] and c["approval_problems"]
+    await library._exec("UPDATE channels SET usage_rights = 'none' WHERE id = ?", (ch["id"],))  # rights withdrawn
+    c = await library.record_verdict("va", "approve", ["again"], "test")
+    assert not c["recommended"]
+    try:
+        await library.record_verdict("va", "maybe", ["x"], "test")
+        raise AssertionError("bad verdict accepted")
+    except ValueError:
+        pass
+
+
+asyncio.run(verdicts())
 print("test_library: all checks passed")

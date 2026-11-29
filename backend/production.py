@@ -43,6 +43,8 @@ _run_lock = asyncio.Lock()
 # Config (stored in the settings table)
 # ---------------------------------------------------------------------------
 
+LIVE_POLL_MIN = float(os.getenv("LIVE_POLL_MIN", "15"))  # how often to look for live streams between nightly runs
+_live_last: dict[str, datetime] = {}  # live video id -> when we last captured it, so windows don't overlap
 MAX_ATTEMPTS = 3  # a network blip at night shouldn't lose a video; an age-restricted one stops after 3 nights
 DEFAULTS = {"production_enabled": "1", "production_time": "20:00", "production_scheduler": "1"}
 
@@ -182,16 +184,60 @@ def title_ok(route: dict, title: str) -> bool:
 
 async def queue_job(youtube_url: str, channel_id: Optional[str], kind: str, run_id: Optional[str],
                     title: Optional[str] = None, source_path: Optional[str] = None, project_id: Optional[str] = None,
-                    strategy: str = "streamer") -> str:
+                    strategy: str = "streamer", live_status: Optional[str] = None) -> str:
     pid = project_id or str(uuid.uuid4())
     await library._exec(
-        """INSERT INTO projects (id, youtube_url, title, status, created_at, channel_id, video_id, kind, run_id, queued_at, source_path, strategy)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO projects (id, youtube_url, title, status, created_at, channel_id, video_id, kind, run_id, queued_at, source_path, strategy,
+                                 source_live_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (pid, youtube_url, title, "queued", library.now(), channel_id, library.video_id_from_url(youtube_url), kind, run_id,
-         library.now(), source_path, strategy),
+         library.now(), source_path, strategy, live_status),
     )
     _wake.set()
     return pid
+
+
+async def capture_channel_live(ch: dict, routes: list[dict], run_id: Optional[str]) -> int:
+    """If the channel is live, record what we haven't captured yet (up to live_minutes) and queue a job per route."""
+    live = await asyncio.to_thread(current_live, ch["youtube_url"])
+    live_routes = [r for r in routes if live and title_ok(r, live["title"])]
+    if not live_routes:
+        return 0
+    waiting = await library._rows("SELECT 1 FROM projects WHERE video_id = ? AND kind = 'live' AND status = 'queued'", (live["id"],))
+    if waiting:  # the worker hasn't reached the last capture; the next one will cover this stretch too
+        return 0
+    last = _live_last.get(live["id"])
+    minutes = ch["live_minutes"] if last is None else max(5, min(ch["live_minutes"], math.ceil((datetime.now() - last).total_seconds() / 60)))
+    pid = str(uuid.uuid4())
+    pdir = os.path.join(TMP_DIR, pid)
+    os.makedirs(pdir, exist_ok=True)
+    src = os.path.join(pdir, "live_capture.mp4")
+    await asyncio.to_thread(capture_live, live["id"], minutes, src)
+    _live_last[live["id"]] = datetime.now()
+    for k, strat in enumerate(r["strategy"] for r in live_routes):  # each job deletes its source when done, so each gets its own copy
+        spid, ssrc = pid, src
+        if k:
+            spid = str(uuid.uuid4())
+            os.makedirs(os.path.join(TMP_DIR, spid), exist_ok=True)
+            ssrc = os.path.join(TMP_DIR, spid, "live_capture.mp4")
+            shutil.copy2(src, ssrc)
+        await queue_job(f"https://www.youtube.com/watch?v={live['id']}", ch["id"], "live", run_id,
+                        f"{live['title']} (live, {datetime.now():%Y-%m-%d %H:%M}, last {minutes} min)", ssrc, spid, strategy=strat)
+    return len(live_routes)
+
+
+async def _live_watcher() -> None:
+    """Between nightly runs, catch live streams while they're happening: a clip posted hours later loses to everyone else's."""
+    while True:
+        await asyncio.sleep(LIVE_POLL_MIN * 60)
+        if not (await get_config())["enabled"] or _run_lock.locked():
+            continue
+        for ch in await library.list_channels(active_only=True):
+            if ch["record_live"]:
+                try:
+                    if n := await capture_channel_live(ch, await channel_strategies(ch), None):
+                        logger.info("Live watcher queued %d job(s) for %s", n, ch["name"])
+                except Exception:
+                    logger.exception("Live watcher failed for %s", ch["name"])
 
 
 async def start_run(trigger: str) -> dict:
@@ -216,24 +262,7 @@ async def start_run(trigger: str) -> dict:
             routes = await channel_strategies(ch)
             try:  # live capture failing (timeout, ended stream) must not skip this channel's VODs
                 if ch["record_live"]:
-                    live = await asyncio.to_thread(current_live, ch["youtube_url"])
-                    live_routes = [r for r in routes if live and title_ok(r, live["title"])]
-                    if live_routes:
-                        pid = str(uuid.uuid4())
-                        pdir = os.path.join(TMP_DIR, pid)
-                        os.makedirs(pdir, exist_ok=True)
-                        src = os.path.join(pdir, "live_capture.mp4")
-                        await asyncio.to_thread(capture_live, live["id"], ch["live_minutes"], src)
-                        for k, strat in enumerate(r["strategy"] for r in live_routes):  # each job deletes its source when done, so each gets its own copy
-                            spid = pid if k == 0 else str(uuid.uuid4())
-                            ssrc = src
-                            if k:
-                                os.makedirs(os.path.join(TMP_DIR, spid), exist_ok=True)
-                                ssrc = os.path.join(TMP_DIR, spid, "live_capture.mp4")
-                                shutil.copy2(src, ssrc)
-                            await queue_job(f"https://www.youtube.com/watch?v={live['id']}", ch["id"], "live", run_id,
-                                            f"{live['title']} (live, last {ch['live_minutes']} min)", ssrc, spid, strategy=strat)
-                            queued += 1
+                    queued += await capture_channel_live(ch, routes, run_id)
             except Exception as e:
                 logger.exception("Live capture failed for %s", ch["name"])
                 notes.append(f"{ch['name']}: live capture failed ({e})")
@@ -244,7 +273,8 @@ async def start_run(trigger: str) -> dict:
                 for route in routes:  # newest unprocessed videos that pass this route's filters
                     strat = route["strategy"]
                     for v in [v for v in eligible if (v["id"], strat) not in done and title_ok(route, v["title"])][: ch["max_videos_per_run"]]:
-                        await queue_job(f"https://www.youtube.com/watch?v={v['id']}", ch["id"], "vod", run_id, v["title"], strategy=strat)
+                        await queue_job(f"https://www.youtube.com/watch?v={v['id']}", ch["id"], "vod", run_id, v["title"], strategy=strat,
+                                        live_status=v["live_status"])
                         done.add((v["id"], strat))
                         picks.append(v)
                         queued += 1
@@ -318,7 +348,7 @@ async def _finish_runs() -> None:
 async def _worker() -> None:
     global _current_job
     while True:
-        rows = await library._rows("SELECT id, youtube_url FROM projects WHERE status = 'queued' ORDER BY queued_at LIMIT 1")
+        rows = await library._rows("SELECT id, youtube_url FROM projects WHERE status = 'queued' ORDER BY COALESCE(kind,'') = 'live' DESC, queued_at LIMIT 1")
         if not rows:
             _keep_awake(False)
             await _finish_runs()
@@ -365,6 +395,7 @@ async def start(pipeline: Callable[[str, str], Awaitable[None]]) -> None:
     asyncio.create_task(_worker())
     if os.getenv("OPENCLIP_SCHEDULER", "1") == "1":
         asyncio.create_task(_scheduler())
+        asyncio.create_task(_live_watcher())
 
 
 # ---------------------------------------------------------------------------
