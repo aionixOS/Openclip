@@ -1,0 +1,393 @@
+"""
+Self-check for Creative Studio deliveries ("originals"): ingest, the human approval and the private-by-default upload.
+Everything runs against temp dirs (DB, library, originals, secrets) and a fake YouTube; nothing real is touched.
+Run: .venv/bin/python test_ingest.py
+"""
+import asyncio
+import copy
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import uuid
+from datetime import datetime, timedelta, timezone
+
+tmp = tempfile.mkdtemp()
+for k, v in (("DB_PATH", "test.db"), ("TMP_DIR", "tmp"), ("LIBRARY_DIR", "lib"), ("OPENCLIP_SECRETS_DIR", "secrets")):
+    os.environ[k] = os.path.join(tmp, v)
+os.makedirs(os.path.join(tmp, "tmp"))
+for k in ("OPENCLIP_DEV", "OPENCLIP_DOCS", "OPENCLIP_ORIGINALS_DIR"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import httplib2  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from googleapiclient.errors import HttpError  # noqa: E402
+
+import api  # noqa: E402
+import database  # noqa: E402
+import ingest  # noqa: E402
+import library  # noqa: E402
+import originals  # noqa: E402
+import publisher  # noqa: E402
+import security  # noqa: E402
+
+assert originals.ORIGINALS_DIR.startswith(tmp) and database.DB_PATH.startswith(tmp)
+security.ensure_tokens()
+TOK = security.read_tokens()
+bearer = lambda p: {"Authorization": f"Bearer {TOK[p]}"}
+client = TestClient(api.app, base_url="http://127.0.0.1:8000", follow_redirects=False)  # no lifespan: nothing starts uploading
+r = client.get("/auth/login", params={"t": security.mint_nonce()})
+SESSION = re.match(r"oc_session=([^;]+)", r.headers["set-cookie"]).group(1)
+client.cookies.clear()
+cookie = {"cookie": f"oc_session={SESSION}"}
+browser = {**cookie, "origin": "http://localhost:3300", "x-openclip-csrf": "1"}
+run = asyncio.run
+run(database.init_db())
+run(library.init_schema())
+run(originals.init_schema())
+
+
+# --- fake YouTube (no network)
+class Exec:
+    def __init__(self, fn): self.fn = fn
+    def execute(self): return self.fn()
+
+
+class FakeYT:
+    def __init__(self):
+        self.videos_db: dict[str, dict] = {}
+        self.bodies: list[dict] = []
+        self.thumbs: list[str] = []
+        self.fail_with: list[Exception] = []
+        self.force_status: dict = {}
+
+    def videos(self): return self
+    def channels(self): return self
+    def playlistItems(self): return self
+    def thumbnails(self): return self
+
+    def insert(self, part, body, media_body):
+        yt = self
+        class Req:
+            def next_chunk(self_inner):
+                if yt.fail_with:
+                    raise yt.fail_with.pop(0)
+                yt.bodies.append(body)
+                vid = f"vid{len(yt.bodies):03d}"
+                yt.videos_db[vid] = {"id": vid, "snippet": body["snippet"], "status": {**body["status"], "uploadStatus": "uploaded", **yt.force_status}}
+                return None, {"id": vid}
+        return Req()
+
+    def list(self, part, id=None, mine=None, playlistId=None, maxResults=None):
+        if mine:
+            return Exec(lambda: {"items": [{"id": "UCgg", "contentDetails": {"relatedPlaylists": {"uploads": "UU1"}}}]})
+        if playlistId:
+            return Exec(lambda: {"items": [{"contentDetails": {"videoId": v}} for v in self.videos_db]})
+        return Exec(lambda: {"items": [self.videos_db[v] for v in id.split(",") if v in self.videos_db]})
+
+    def set(self, videoId, media_body):
+        return Exec(lambda: self.thumbs.append(videoId))
+
+
+yt = FakeYT()
+factory = lambda dest_id: yt
+inserts = lambda: len(yt.bodies)
+
+
+def http_error(code: int, reason: str) -> HttpError:
+    return HttpError(httplib2.Response({"status": code}), json.dumps({"error": {"errors": [{"reason": reason}]}}).encode())
+
+
+# --- fixtures: three upload channels, two videos and a thumbnail
+async def seed():
+    out = {}
+    for name in ("Golden Geek", "Monetised Main", "Clips Only"):
+        out[name] = (await library.api_create_destination(library.DestinationIn(name=name)))["id"]
+    return out
+
+
+D = run(seed())
+GG, MONO, CLIPS = D["Golden Geek"], D["Monetised Main"], D["Clips Only"]
+
+
+def write(name: str, data: bytes) -> tuple[str, str]:
+    path = os.path.join(tmp, name)
+    open(path, "wb").write(data)
+    return path, hashlib.sha256(data).hexdigest()
+
+
+VIDEO, VSHA = write("essay.mp4", os.urandom(300_000))
+THUMB, TSHA = write("thumb.jpg", os.urandom(5_000))
+ATTRIB = '"Inspired" Kevin MacLeod (incompetech.com), CC BY 4.0, http://creativecommons.org/licenses/by/4.0/'
+
+
+def manifest(path=VIDEO, sha=VSHA, targets=None, **over) -> dict:
+    m = {
+        "v": 1, "contentId": f"sha256:{sha}",
+        "source": {"app": "creative-studio", "appVersion": "studio-v0.3.0", "projectUid": str(uuid.uuid4()), "project": "future-of-se",
+                   "doc": "essay", "docVersion": 6, "docSha256": "a" * 64, "exportJson": "/tmp/essay-v6.json"},
+        "file": {"path": path, "sha256": sha, "bytes": os.path.getsize(path) if os.path.exists(path) else 1, "durationS": 1380.5,
+                 "width": 1920, "height": 1080, "fps": 60, "lufs": -14, "truePeak": -1},
+        "thumbnail": None,
+        "copy": {"title": "The Next Software Factory", "description": "Why agents are not a factory.", "caption": "agents != factory",
+                 "hashtags": ["#AI", "#SoftwareEngineering"], "tags": ["software engineering", "ai agents"], "hook": "Can it prove the code works?",
+                 "hookFormula": None},
+        "rights": {"publishable": True, "commercial": True, "reasons": [],
+                   "assets": [{"use": "footage", "verdict": "permitted", "source": "generated", "refId": "", "rights": "own", "licence": None, "holder": None}],
+                   "attribution": [ATTRIB], "syntheticMedia": True},
+        "targets": targets or [{"destinationId": GG, "privacy": "private", "publishAt": None}],
+    }
+    for k, v in over.items():
+        cur = m
+        *parents, leaf = k.split("__")
+        for p in parents:
+            cur = cur[p]
+        cur[leaf] = v
+    return m
+
+
+cs = bearer("creative-studio")
+post = lambda m, h=cs: client.post("/api/v1/ingest", json=m, headers=h)
+stored = lambda: sorted(f for f in os.listdir(originals.ORIGINALS_DIR) if not f.startswith(".")) if os.path.isdir(originals.ORIGINALS_DIR) else []
+pub_row = lambda pid: run(library._rows("SELECT * FROM original_publications WHERE id = ?", (pid,)))[0]
+
+# --- destination flags: off by default, set by a person only (the migration enables nothing)
+for d in run(library._rows("SELECT * FROM destinations")):
+    assert d["allow_original"] == 0 and d["monetised"] == 1, d
+flags = f"/api/destinations/{GG}/originals"
+for who in ("creative-studio", "mcp"):
+    assert client.put(flags, json={"allow_original": True, "monetised": False}, headers=bearer(who)).status_code == 403, who
+assert client.put(flags, json={"allow_original": True, "monetised": False}, headers=cookie).status_code == 403  # cookie write without CSRF
+r = client.put(flags, json={"allow_original": True, "monetised": False}, headers=browser)
+assert r.status_code == 200 and r.json()["allow_original"] == 1 and r.json()["monetised"] == 0, r.text
+assert client.put(f"/api/destinations/{MONO}/originals", json={"allow_original": True, "monetised": True}, headers=browser).status_code == 200
+assert client.put("/api/destinations/nope/originals", json={"allow_original": True, "monetised": True}, headers=browser).status_code == 404
+
+# --- ingest: authentication and scope
+assert client.post("/api/v1/ingest", json=manifest()).status_code == 401
+assert post(manifest(), bearer("mcp")).status_code == 403
+assert client.post("/api/v1/ingest", json=manifest(), headers=cookie).status_code == 403  # a cookie POST needs Origin + CSRF
+
+# --- 400: schema-invalid
+bad = [manifest(v=2), manifest(v=True), manifest(contentId="sha256:XYZ"), manifest(copy__title=""), manifest(extra=1),
+       manifest(source__docVersion=True), manifest(file__path="relative.mp4"), manifest(targets=[{"destinationId": GG, "privacy": "secret"}]),
+       manifest(targets=[{"destinationId": GG, "privacy": "private", "publishAt": "tomorrow"}]), manifest(copy__hashtags=["#ok\n"]),
+       manifest(source__projectUid="not-a-uuid"), manifest(rights__assets=[{"use": "footage"}])]
+missing = manifest()
+del missing["rights"]
+for m in bad + [missing]:
+    r = post(m)
+    assert r.status_code == 400, (r.status_code, r.text, m.get("v"))
+assert post(manifest(targets=[{"destinationId": GG, "privacy": "private"}] * 2)).status_code == 400  # a destination twice
+assert client.post("/api/v1/ingest", content=json.dumps(manifest()), headers={**cs, "content-type": "text/plain"}).status_code == 415
+# the validator understands every keyword the contract's schema uses (a new one must be handled before it is trusted)
+used = set()
+def keywords(s):
+    if isinstance(s, dict):
+        used.update(s)
+        for k, v in s.items():
+            if k in ("properties", "$defs"):
+                [keywords(x) for x in v.values()]
+            elif k == "items":
+                keywords(v)
+keywords(ingest.SCHEMA)
+assert used <= {"$schema", "$id", "title", "type", "additionalProperties", "required", "$defs", "properties", "pattern", "maxLength",
+                "minLength", "const", "format", "minimum", "exclusiveMinimum", "items", "enum", "maxItems", "minItems", "$ref"}, used
+
+# --- 400: the file is missing or not a regular file
+os.makedirs(os.path.join(tmp, "dir.mp4"))
+os.symlink(VIDEO, os.path.join(tmp, "link.mp4"))
+for path in (os.path.join(tmp, "gone.mp4"), os.path.join(tmp, "dir.mp4"), os.path.join(tmp, "link.mp4")):
+    r = post(manifest(path=path, file__bytes=300_000))
+    assert r.status_code == 400, (path, r.status_code, r.text)
+assert post(manifest(path=os.path.join(tmp, "essay.mov"))).status_code == 400  # only .mp4
+assert stored() == []
+
+# --- 409: bytes don't match contentId / file.sha256
+assert post(manifest(file__sha256="b" * 64)).status_code == 409  # contentId != file.sha256
+assert post(manifest(sha="c" * 64, file__bytes=300_000)).status_code == 409  # both say c..., the bytes say otherwise
+assert post(manifest(file__bytes=12)).status_code == 409  # size differs from the manifest
+assert stored() == [] and not run(library._rows("SELECT 1 FROM original_assets"))
+
+# --- 413: over the cap
+ingest.MAX_BYTES, cap = 1000, ingest.MAX_BYTES
+assert post(manifest()).status_code == 413
+ingest.MAX_BYTES = cap
+
+# --- 422: rights and destinations
+assert post(manifest(rights__publishable=False, rights__reasons=["music not cleared"])).status_code == 422
+assert post(manifest(rights__assets=[{"use": "music", "verdict": "unknown", "source": "reference"}])).status_code == 422
+assert post(manifest(rights__assets=[])).status_code == 422
+assert post(manifest(rights__assets=[{"use": "music", "verdict": "permitted", "source": "reference", "publish": False}])).status_code == 422
+r = post(manifest(rights__commercial=False, targets=[{"destinationId": MONO, "privacy": "private"}]))
+assert r.status_code == 422 and "monetised" in r.text, r.text
+r = post(manifest(targets=[{"destinationId": CLIPS, "privacy": "private"}]))
+assert r.status_code == 422 and "does not accept originals" in r.text, r.text
+assert post(manifest(targets=[{"destinationId": "nope", "privacy": "private"}])).status_code == 422
+assert stored() == [] and not run(library._rows("SELECT 1 FROM original_assets"))
+
+# --- 201: stored, verified, one publication per target awaiting approval
+m1 = manifest(thumbnail={"path": THUMB, "sha256": TSHA}, rights__commercial=False,
+              copy__tags=["software engineering"] + [f"long tag number {i} " + "x" * 60 for i in range(12)])  # tags over YouTube's cap
+r = post(m1)
+assert r.status_code == 201, r.text
+body = r.json()
+assert body["contentId"] == m1["contentId"] and body["status"] == "ready_for_approval" and body["assetId"]
+assert [(p["destinationId"], p["platform"], p["status"]) for p in body["publications"]] == [(GG, "youtube", "awaiting_approval")]
+assert set(body["publications"][0]) >= {"destinationId", "platform", "status", "url", "platformId", "error", "attempts", "updatedAt"}
+assert stored() == sorted([f"{VSHA}.mp4", f"{VSHA}.thumb.jpg"])
+assert hashlib.sha256(open(os.path.join(originals.ORIGINALS_DIR, f"{VSHA}.mp4"), "rb").read()).hexdigest() == VSHA
+asset = run(library._rows("SELECT * FROM original_assets"))[0]
+assert json.loads(asset["manifest"])["rights"] == m1["rights"]  # verbatim
+PID = body["publications"][0]["publicationId"]
+
+# --- idempotent: same contentId and bytes -> 200, same body; even after a destination flag changed
+r = post(m1)
+assert r.status_code == 200 and r.json() == body, r.text
+client.put(flags, json={"allow_original": False, "monetised": False}, headers=browser)
+assert post(m1).status_code == 200 and post(m1).json() == body
+client.put(flags, json={"allow_original": True, "monetised": False}, headers=browser)
+# a new target on a repeat goes through the gates (stored rights: commercial false -> the monetised channel refuses)
+assert post(manifest(thumbnail={"path": THUMB, "sha256": TSHA}, targets=[{"destinationId": MONO, "privacy": "private"}])).status_code == 422
+# same contentId, different bytes at the path -> 409; a deleted export is fine (OpenClip has its own copy)
+os.rename(VIDEO, VIDEO + ".bak")
+write("essay.mp4", b"tampered")
+assert post(m1).status_code == 409
+os.remove(VIDEO)
+assert post(m1).status_code == 200
+os.rename(VIDEO + ".bak", VIDEO)
+
+# --- GET /api/v1/assets/{contentId}
+for who in ("creative-studio", "mcp", "ui"):
+    r = client.get(f"/api/v1/assets/{m1['contentId']}", headers=bearer(who))
+    assert r.status_code == 200 and r.json() == body, (who, r.text)
+assert client.get("/api/v1/assets/sha256:" + "0" * 64, headers=cs).status_code == 404
+assert client.get(f"/api/v1/assets/{m1['contentId']}").status_code == 401
+
+# --- the approval screen data and the authenticated preview
+assert client.get("/api/originals", headers=bearer("mcp")).status_code == 403
+items = client.get("/api/originals", headers=cookie).json()
+it = items[0]
+assert it["rights"] == m1["rights"] and it["privacy"] == "private" and not it["approved"] and it["has_thumbnail"]
+assert it["youtube_description"].endswith(ATTRIB) and "path" not in it and "manifest" not in it
+assert client.get(f"/api/originals/{PID}/video", headers=cookie).content == open(VIDEO, "rb").read()
+assert client.get(f"/api/originals/{PID}/video", headers=cs).status_code == 403
+assert client.get(f"/api/originals/{PID}/thumb", headers=cookie).status_code == 200
+
+# --- approval: a person only, with CSRF on the cookie
+approve = f"/api/originals/{PID}/approve"
+for who in ("creative-studio", "mcp"):
+    assert client.post(approve, headers=bearer(who)).status_code == 403, who
+assert client.post(approve, headers=cookie).status_code == 403
+assert client.post(approve, headers={**cookie, "x-openclip-csrf": "1"}).status_code == 403  # no Origin
+assert pub_row(PID)["status"] == "awaiting_approval" and pub_row(PID)["approval_hash"] is None
+run(originals.run_due(factory))
+assert inserts() == 0  # nothing uploads without an approval
+r = client.post(approve, headers=browser)
+assert r.status_code == 200 and r.json()["status"] == "approved", r.text
+row = pub_row(PID)
+canon = {"contentId": m1["contentId"], "destinationId": GG, "platform": "youtube", "account": None, "title": "The Next Software Factory",
+         "description": "Why agents are not a factory.", "caption": "agents != factory", "hashtags": ["#AI", "#SoftwareEngineering"],
+         "tags": m1["copy"]["tags"], "thumbnailSha256": TSHA, "privacy": "private", "publishAt": None}
+assert row["approval_hash"] == hashlib.sha256(json.dumps(canon, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+assert row["approved_by"] == "ui" and row["approved_at"]
+assert client.post(approve, headers=browser).status_code == 409  # already approved
+
+# --- editing copy after approval -> back to awaiting_approval, no upload
+edit = lambda **kw: client.put(f"/api/originals/{PID}", json={**{"title": "The Next Software Factory", "description": "Why agents are not a factory.",
+                                                                 "caption": "agents != factory", "hashtags": ["#AI", "#SoftwareEngineering"],
+                                                                 "tags": m1["copy"]["tags"], "privacy": "private", "publish_at": None}, **kw}, headers=browser)
+assert client.put(f"/api/originals/{PID}", json={"title": "x"}, headers=bearer("creative-studio")).status_code == 403
+r = edit(title="The Next Software Factory (v2)")
+assert r.status_code == 200 and r.json()["status"] == "awaiting_approval" and pub_row(PID)["approval_hash"] is None, r.text
+run(originals.run_due(factory))
+assert inserts() == 0
+assert edit(privacy="secret").status_code == 400 and edit(hashtags=["no hash"]).status_code == 400
+assert edit(title="a <b>").status_code == 200 and client.post(approve, headers=browser).status_code == 400  # YouTube refuses < >
+edit(title="The Next Software Factory")
+
+# --- approvalHash mismatch at upload time (a change behind the approval's back) -> no upload, back to awaiting_approval
+assert client.post(approve, headers=browser).status_code == 200
+run(library._exec("UPDATE original_publications SET title = 'Something else' WHERE id = ?", (PID,)))
+run(originals.run_due(factory))
+assert inserts() == 0 and pub_row(PID)["status"] == "awaiting_approval" and pub_row(PID)["approval_hash"] is None
+# connecting the channel to another account is a material change too
+run(library._exec("UPDATE original_publications SET title = 'The Next Software Factory' WHERE id = ?", (PID,)))
+assert client.post(approve, headers=browser).status_code == 200
+run(library._exec("UPDATE destinations SET yt_channel_id = 'UCother' WHERE id = ?", (GG,)))
+run(originals.run_due(factory))
+assert inserts() == 0 and pub_row(PID)["status"] == "awaiting_approval"
+# a destination that stops accepting originals after approval -> no upload
+assert client.post(approve, headers=browser).status_code == 200
+client.put(flags, json={"allow_original": False, "monetised": False}, headers=browser)
+run(originals.run_due(factory))
+assert inserts() == 0 and pub_row(PID)["status"] == "awaiting_approval" and "does not accept originals" in pub_row(PID)["error"]
+client.put(flags, json={"allow_original": True, "monetised": False}, headers=browser)
+
+# --- a scheduled time in the future waits; then one approval = one upload with exactly the approved metadata
+later = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+assert edit(publish_at=later).status_code == 200 and pub_row(PID)["publish_at"].endswith("Z")
+assert client.post(approve, headers=browser).status_code == 200
+run(originals.run_due(factory))
+assert inserts() == 0 and pub_row(PID)["status"] == "approved"
+edit(publish_at=None)
+assert client.post(approve, headers=browser).status_code == 200
+run(originals.run_due(factory))
+assert inserts() == 1, inserts()
+b = yt.bodies[0]
+assert b["status"]["privacyStatus"] == "private" and "publishAt" not in b["status"]
+assert b["status"]["containsSyntheticMedia"] is True  # = rights.syntheticMedia
+assert b["snippet"]["description"] == f"Why agents are not a factory.\n\n#AI #SoftwareEngineering\n\n{ATTRIB}"
+assert b["snippet"]["tags"][-1] == "cs" + VSHA[:10] and sum(len(t) + 1 for t in b["snippet"]["tags"]) <= 480  # marker survives the cap
+assert b["snippet"]["title"] == "The Next Software Factory" and b["snippet"]["categoryId"] == originals.CATEGORY
+assert yt.thumbs == ["vid001"]
+row = pub_row(PID)
+assert row["status"] == "published" and row["platform_video_id"] == "vid001" and row["approval_hash"] is None and row["approved_by"] == "ui"
+assert row["url"] == "https://www.youtube.com/watch?v=vid001"
+run(originals.run_due(factory))
+run(library._exec("UPDATE original_publications SET status = 'approved' WHERE id = ?", (PID,)))  # even forced back: no approval hash, no upload
+run(originals.run_due(factory))
+assert inserts() == 1 and pub_row(PID)["status"] == "awaiting_approval"
+run(library._exec("UPDATE original_publications SET status = 'published', error = NULL WHERE id = ?", (PID,)))
+assert edit(title="new").status_code == 409 and client.post(approve, headers=browser).status_code == 409  # published is final
+assert client.get(f"/api/v1/assets/{m1['contentId']}", headers=cs).json()["publications"][0]["status"] == "published"
+
+# --- second video: verify mismatch -> failed, not published; retries and quota
+V2, V2SHA = write("essay2.mp4", os.urandom(200_000))
+client.put(f"/api/destinations/{MONO}/originals", json={"allow_original": True, "monetised": True}, headers=browser)
+r = post(manifest(path=V2, sha=V2SHA, targets=[{"destinationId": MONO, "privacy": "unlisted", "publishAt": None}]))
+assert r.status_code == 201, r.text
+P2 = r.json()["publications"][0]["publicationId"]
+assert client.post(f"/api/originals/{P2}/approve", headers=browser).status_code == 200
+yt.fail_with = [http_error(500, "backendError")]
+run(originals.run_due(factory))
+assert pub_row(P2)["status"] == "failed_retryable" and pub_row(P2)["attempts"] == 1 and pub_row(P2)["next_attempt_at"]
+run(library._exec("UPDATE original_publications SET next_attempt_at = NULL WHERE id = ?", (P2,)))
+yt.fail_with = [http_error(403, "quotaExceeded")]
+run(originals.run_due(factory))
+assert pub_row(P2)["status"] == "approved" and pub_row(P2)["next_attempt_at"]  # deferred, not failed
+run(library._exec("UPDATE original_publications SET next_attempt_at = NULL WHERE id = ?", (P2,)))
+yt.force_status = {"privacyStatus": "public"}  # YouTube reports something other than what was approved
+run(originals.run_due(factory))
+row = pub_row(P2)
+assert row["status"] == "failed_terminal" and "unlisted was approved" in row["error"] and row["url"] == "", row
+assert yt.bodies[-1]["status"]["privacyStatus"] == "unlisted" and inserts() == 2
+yt.force_status = {}
+run(originals.run_due(factory))
+assert inserts() == 2  # terminal stays put until a person reopens it
+# reopening by an edit needs a new approval; the retry adopts the video already on the channel (marker), no second upload
+r = client.put(f"/api/originals/{P2}", json={"title": "The Next Software Factory", "privacy": "unlisted"}, headers=browser)
+assert r.status_code == 200 and r.json()["status"] == "awaiting_approval"
+yt.videos_db["vid002"]["status"]["privacyStatus"] = "unlisted"  # fixed by hand in YouTube Studio
+assert client.post(f"/api/originals/{P2}/approve", headers=browser).status_code == 200
+run(originals.run_due(factory))
+assert inserts() == 2 and pub_row(P2)["status"] == "published" and pub_row(P2)["platform_video_id"] == "vid002"
+
+# --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
+import inspect  # noqa: E402
+assert "originals.start()" in inspect.getsource(api.on_startup) and "create_task" not in inspect.getsource(originals.init_schema)
+
+print("test_ingest: all checks passed")
