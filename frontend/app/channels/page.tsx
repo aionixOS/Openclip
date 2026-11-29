@@ -9,6 +9,7 @@ import {
     StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, setRights, UsageRights, CampaignInput, CampaignTerms, CampaignPlatform,
 } from "@/lib/library";
 import { getCaptionStyles } from "@/lib/api";
+import { setDestinationOriginals } from "@/lib/originals";
 import { CaptionStyle } from "@/lib/types";
 import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
 
@@ -308,6 +309,10 @@ export default function ChannelsPage() {
         } catch (e) { setError((e as Error).message); }
     };
 
+    // Creative Studio originals: only a person turns these on (the backend accepts them from the signed-in UI alone)
+    const saveOriginals = async (d: Destination, allow: boolean, monetised: boolean) => {
+        try { await setDestinationOriginals(d.id, allow, monetised); load(); } catch (e) { setError((e as Error).message); }
+    };
     const saveDest = async (d: Destination, patch: Partial<Destination>) => {
         if (Object.entries(patch).every(([k, v]) => d[k as keyof Destination] === v)) return;
         try { await updateDestination({ ...d, ...patch }); load(); } catch (e) { setError((e as Error).message); load(); }
@@ -393,6 +398,10 @@ export default function ChannelsPage() {
                         </label>
                         <input key={d.timezone} defaultValue={d.timezone} onBlur={(e) => saveDest(d, { timezone: e.target.value.trim() })} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                             className={`${inputCls} !w-32 font-mono text-xs`} aria-label={`Timezone for ${d.name}`} title="Timezone for posting times" />
+                        <span className="flex items-center gap-2 text-xs text-slate-500" title="Creative Studio may deliver finished videos to this channel; each still needs your approval on the Originals page">Originals
+                            <Toggle checked={!!d.allow_original} onChange={(v) => saveOriginals(d, v, !!d.monetised)} label={`Accept Creative Studio originals on ${d.name}`} /></span>
+                        <span className="flex items-center gap-2 text-xs text-slate-500" title="A monetised channel refuses originals that aren't cleared for commercial use">Monetised
+                            <Toggle checked={!!d.monetised} onChange={(v) => saveOriginals(d, !!d.allow_original, v)} label={`${d.name} is monetised`} /></span>
                         {conn?.connected
                             ? <button onClick={async () => { if (confirm(`Disconnect YouTube for ${d.name}? Scheduled uploads will wait until you reconnect.`)) { await disconnectDestination(d.id); load(); } }} className={`${btnGhost} !py-1.5 text-xs`}>Disconnect</button>
                             : <a href={connectUrl(d.id)} aria-disabled={!pub?.client_configured} className={`${btnPrimary} !py-1.5 text-xs ${pub?.client_configured ? "" : "pointer-events-none opacity-40"}`}>Connect YouTube</a>}

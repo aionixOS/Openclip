@@ -1,0 +1,66 @@
+import { getApiBaseUrl } from "./api";
+import { Destination, req } from "./library";
+
+// Creative Studio deliveries ("originals"): see backend/originals.py and docs/contracts/CREATIVE-STUDIO-CONTRACT.md.
+export type OriginalStatus = "awaiting_approval" | "approved" | "uploading" | "published" | "failed_retryable" | "failed_terminal";
+export type Privacy = "private" | "unlisted" | "public";
+
+export interface RightsAsset {
+    use: string;
+    verdict: string;
+    source: string;
+    refId?: string;
+    rights?: string;
+    licence?: string | null;
+    holder?: string | null;
+}
+
+export interface Rights {
+    publishable: boolean;
+    commercial: boolean;
+    reasons: string[];
+    assets: RightsAsset[];
+    attribution: string[];
+    syntheticMedia: boolean;
+}
+
+export interface OriginalPublication {
+    id: string;
+    content_id: string;
+    destination_id: string;
+    destination_name: string | null;
+    yt_channel_title: string | null;
+    platform: string;
+    status: OriginalStatus;
+    title: string;
+    description: string;
+    caption: string;
+    hashtags: string[];
+    tags: string[];
+    privacy: Privacy;
+    publish_at: string | null;
+    approved: boolean;
+    approved_by: string | null;
+    approved_at: string | null;
+    url: string;
+    error: string | null;
+    attempts: number;
+    has_thumbnail: boolean;
+    hook: string | null;
+    rights: Rights;
+    file: { durationS: number; width: number; height: number; bytes: number };
+    youtube_description: string;
+    problems: string[];
+    updated_at: string;
+}
+
+export type CopyInput = Pick<OriginalPublication, "title" | "description" | "caption" | "hashtags" | "tags" | "privacy" | "publish_at">;
+
+export const listOriginals = () => req<OriginalPublication[]>(`/api/originals`);
+export const editOriginal = (id: string, body: CopyInput) =>
+    req<OriginalPublication>(`/api/originals/${id}`, { method: "PUT", body: JSON.stringify(body) });
+export const approveOriginal = (id: string) => req<OriginalPublication>(`/api/originals/${id}/approve`, { method: "POST" });
+export const originalVideoUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/video`;
+export const originalThumbUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/thumb`;
+export const setDestinationOriginals = (id: string, allow_original: boolean, monetised: boolean) =>
+    req<Destination>(`/api/destinations/${id}/originals`, { method: "PUT", body: JSON.stringify({ allow_original, monetised }) });

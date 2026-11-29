@@ -1,0 +1,162 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { CopyInput, OriginalPublication, OriginalStatus, Privacy, approveOriginal, editOriginal, listOriginals, originalThumbUrl, originalVideoUrl } from "@/lib/originals";
+import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
+
+const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
+    awaiting_approval: { label: "Awaiting approval", chip: "bg-amber-500/15 text-amber-200 ring-amber-400/30" },
+    approved: { label: "Approved", chip: "bg-violet-500/15 text-violet-300 ring-violet-400/30" },
+    uploading: { label: "Uploading", chip: "bg-sky-500/15 text-sky-300 ring-sky-400/30" },
+    published: { label: "Uploaded", chip: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30" },
+    failed_retryable: { label: "Failed, retrying", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
+    failed_terminal: { label: "Failed: needs you", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
+};
+const EDITABLE: OriginalStatus[] = ["awaiting_approval", "approved", "failed_retryable", "failed_terminal"];
+
+// publish_at is UTC ("...Z"); the input shows local time
+const toLocal = (iso: string | null) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
+
+function copyOf(p: OriginalPublication): CopyInput {
+    return { title: p.title, description: p.description, caption: p.caption, hashtags: p.hashtags, tags: p.tags, privacy: p.privacy, publish_at: p.publish_at };
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+    return <label className="block text-xs font-medium text-slate-400">{label}<div className="mt-1">{children}</div></label>;
+}
+
+function Yes({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
+    return <span className={ok ? "text-emerald-300" : "text-rose-300"}>{ok ? yes : no}</span>;
+}
+
+function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onChanged: () => void; onError: (m: string) => void }) {
+    const [f, setF] = useState<CopyInput>(copyOf(p));
+    const [busy, setBusy] = useState(false);
+    const dirty = JSON.stringify(f) !== JSON.stringify(copyOf(p));
+    const editable = EDITABLE.includes(p.status);
+    const set = <K extends keyof CopyInput>(k: K, v: CopyInput[K]) => setF({ ...f, [k]: v });
+    const act = async (fn: () => Promise<unknown>) => {
+        setBusy(true);
+        try { await fn(); onChanged(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+    };
+    const r = p.rights;
+    const portrait = p.file && p.file.height > p.file.width;
+
+    return (
+        <div className={`${card} grid gap-6 p-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]`}>
+            <div className="space-y-3">
+                <video controls preload="metadata" src={originalVideoUrl(p.id)} poster={p.has_thumbnail ? originalThumbUrl(p.id) : undefined}
+                    className={`w-full rounded-xl bg-black ${portrait ? "mx-auto max-h-[70vh] aspect-[9/16] w-auto" : "aspect-video"}`} />
+                {p.has_thumbnail && (
+                    <div className="text-xs text-slate-400">Thumbnail
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={originalThumbUrl(p.id)} alt="Thumbnail" className="mt-1 w-40 rounded-lg ring-1 ring-white/10" />
+                    </div>
+                )}
+                <div className="rounded-xl bg-white/[0.03] p-3 text-xs text-slate-300 ring-1 ring-inset ring-white/[0.06]">
+                    <div className="mb-2 font-semibold text-white">Rights and compliance</div>
+                    <ul className="space-y-1">
+                        <li>Publishable: <Yes ok={r.publishable} yes="yes" no="no" /></li>
+                        <li>Commercial use: <Yes ok={r.commercial} yes="cleared" no="not cleared" /></li>
+                        <li>Synthetic media: {r.syntheticMedia ? "yes (declared to YouTube)" : "no"}</li>
+                    </ul>
+                    {r.reasons.length > 0 && <ul className="mt-2 list-disc pl-4 text-amber-200">{r.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+                    <table className="mt-2 w-full text-left">
+                        <thead className="text-slate-500"><tr><th className="font-normal">Use</th><th className="font-normal">Verdict</th><th className="font-normal">Source</th><th className="font-normal">Rights</th></tr></thead>
+                        <tbody>
+                            {r.assets.map((a, i) => (
+                                <tr key={i}><td>{a.use}</td><td><Yes ok={a.verdict === "permitted"} yes={a.verdict} no={a.verdict} /></td><td>{a.source}</td>
+                                    <td>{[a.rights, a.licence, a.holder].filter(Boolean).join(", ") || "—"}</td></tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    {r.attribution.length > 0 && (
+                        <div className="mt-3">
+                            <div className="text-slate-400">Attribution (added to the description, can&apos;t be removed)</div>
+                            <ul className="mt-1 space-y-1 font-mono text-[11px] text-slate-200">{r.attribution.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[p.status].chip}`}>{STATUS[p.status].label}</span>
+                    <span className="text-sm text-white">{p.destination_name ?? "deleted channel"}</span>
+                    <span className="text-xs text-slate-500">YouTube: {p.yt_channel_title ?? "not connected"}</span>
+                    {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-300 hover:underline">Open <ExternalLink className="h-3 w-3" /></a>}
+                </div>
+                {p.hook && <p className="text-xs text-slate-500">Hook: {p.hook}</p>}
+                {p.error && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{p.error}</p>}
+                {p.problems.length > 0 && <ul className="list-disc rounded-lg bg-amber-500/10 py-2 pl-7 pr-3 text-xs text-amber-100">{p.problems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+
+                <fieldset disabled={!editable || busy} className="space-y-3">
+                    <Field label="Title"><input value={f.title} maxLength={100} onChange={(e) => set("title", e.target.value)} className={inputCls} /></Field>
+                    <Field label="Description"><textarea value={f.description} rows={5} onChange={(e) => set("description", e.target.value)} className={inputCls} /></Field>
+                    <Field label="Caption (other platforms; not sent to YouTube)"><textarea value={f.caption} rows={2} onChange={(e) => set("caption", e.target.value)} className={inputCls} /></Field>
+                    <Field label="Hashtags (space-separated)">
+                        <input value={f.hashtags.join(" ")} onChange={(e) => set("hashtags", e.target.value.split(/\s+/).filter(Boolean))} className={inputCls} />
+                    </Field>
+                    <Field label="Tags (comma-separated)">
+                        <input value={f.tags.join(", ")} onChange={(e) => set("tags", e.target.value.split(",").map((t) => t.trim()).filter(Boolean))} className={inputCls} />
+                    </Field>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Privacy">
+                            <select value={f.privacy} onChange={(e) => set("privacy", e.target.value as Privacy)} className={inputCls}>
+                                {(["private", "unlisted", "public"] as Privacy[]).map((v) => <option key={v} value={v} className="bg-slate-900">{v}</option>)}
+                            </select>
+                        </Field>
+                        <Field label="Upload at (empty = as soon as approved)">
+                            <input type="datetime-local" value={toLocal(f.publish_at)} onChange={(e) => set("publish_at", fromLocal(e.target.value))} className={inputCls} />
+                        </Field>
+                    </div>
+                </fieldset>
+
+                <details className="text-xs text-slate-400">
+                    <summary className="cursor-pointer">Description as it will be sent to YouTube</summary>
+                    <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-black/30 p-3 font-mono text-[11px] text-slate-200">{p.youtube_description}</pre>
+                </details>
+
+                <div className="flex flex-wrap items-center gap-3">
+                    {editable && <button disabled={!dirty || busy} onClick={() => act(() => editOriginal(p.id, f))} className={`${btnGhost} disabled:opacity-40`}>Save changes</button>}
+                    {p.status === "awaiting_approval" && (
+                        <button disabled={dirty || busy || p.problems.length > 0} onClick={() => act(() => approveOriginal(p.id))} className={`${btnPrimary} disabled:opacity-40`}>
+                            Approve to publish ({p.privacy})
+                        </button>
+                    )}
+                    {dirty && <span className="text-xs text-amber-300">Save first: an edit needs a fresh approval.</span>}
+                    {p.approved && <span className="text-xs text-violet-300">Approved by {p.approved_by} at {p.approved_at}</span>}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export default function OriginalsPage() {
+    const [items, setItems] = useState<OriginalPublication[] | null>(null);
+    const [all, setAll] = useState(false);
+    const [error, setError] = useState("");
+    const load = useCallback(async () => {
+        try { setItems(await listOriginals()); setError(""); } catch (e) { setError((e as Error).message); }
+    }, []);
+    useEffect(() => { listOriginals().then(setItems, (e: Error) => setError(e.message)); }, []);
+    const shown = (items ?? []).filter((p) => all || p.status === "awaiting_approval");
+
+    return (
+        <main className="mx-auto max-w-7xl px-6 py-10 lg:px-20">
+            <PageHeader title="Originals" subtitle="Finished videos from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
+                actions={<label className="flex items-center gap-2 text-sm text-slate-400"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show all</label>} />
+            {error && <ErrorBanner message={error} onRetry={load} />}
+            {items && shown.length === 0 && <p className="text-sm text-slate-500">{all ? "No deliveries yet." : "Nothing is waiting for approval."}</p>}
+            <div className="space-y-6">
+                {shown.map((p) => <OriginalCard key={`${p.id}:${p.updated_at}:${p.status}`} p={p} onChanged={load} onError={setError} />)}
+            </div>
+        </main>
+    );
+}

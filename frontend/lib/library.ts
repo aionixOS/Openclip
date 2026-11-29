@@ -104,6 +104,8 @@ export interface Destination {
     strategy: string;
     timezone: string;
     yt_channel_title: string | null;
+    allow_original: number; // Creative Studio originals may be uploaded here (0/1, set by a person)
+    monetised: number;      // refuses originals not cleared for commercial use (0/1)
 }
 
 export interface StrategyInfo {
@@ -179,7 +181,7 @@ export interface Dashboard {
     production: ProductionStatus;
 }
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+export async function req<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await apiFetch(`${getApiBaseUrl()}${path}`, {
         cache: "no-store",
         ...init,
