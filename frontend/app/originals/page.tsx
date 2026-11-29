@@ -27,6 +27,13 @@ function copyOf(p: OriginalPublication): CopyInput {
     return { title: p.title, description: p.description, caption: p.caption, hashtags: p.hashtags, tags: p.tags, privacy: p.privacy, publish_at: p.publish_at };
 }
 
+// hashtags and tags are edited as text (so spaces and commas can be typed) and parsed for saving and the dirty check
+type Form = Omit<CopyInput, "hashtags" | "tags"> & { hashtags: string; tags: string };
+const toForm = (c: CopyInput): Form => ({ ...c, hashtags: c.hashtags.join(" "), tags: c.tags.join(", ") });
+const toCopy = (f: Form): CopyInput => ({
+    ...f, hashtags: f.hashtags.split(/\s+/).filter(Boolean), tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
+});
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
     return <label className="block text-xs font-medium text-slate-400">{label}<div className="mt-1">{children}</div></label>;
 }
@@ -36,11 +43,11 @@ function Yes({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 }
 
 function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onChanged: () => void; onError: (m: string) => void }) {
-    const [f, setF] = useState<CopyInput>(copyOf(p));
+    const [f, setF] = useState<Form>(toForm(copyOf(p)));
     const [busy, setBusy] = useState(false);
-    const dirty = JSON.stringify(f) !== JSON.stringify(copyOf(p));
+    const dirty = JSON.stringify(toCopy(f)) !== JSON.stringify(copyOf(p));
     const editable = EDITABLE.includes(p.status);
-    const set = <K extends keyof CopyInput>(k: K, v: CopyInput[K]) => setF({ ...f, [k]: v });
+    const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
     const act = async (fn: () => Promise<unknown>) => {
         setBusy(true);
         try { await fn(); onChanged(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
@@ -101,10 +108,10 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                     <Field label="Description"><textarea value={f.description} rows={5} onChange={(e) => set("description", e.target.value)} className={inputCls} /></Field>
                     <Field label="Caption (other platforms; not sent to YouTube)"><textarea value={f.caption} rows={2} onChange={(e) => set("caption", e.target.value)} className={inputCls} /></Field>
                     <Field label="Hashtags (space-separated)">
-                        <input value={f.hashtags.join(" ")} onChange={(e) => set("hashtags", e.target.value.split(/\s+/).filter(Boolean))} className={inputCls} />
+                        <input value={f.hashtags} onChange={(e) => set("hashtags", e.target.value)} className={inputCls} />
                     </Field>
                     <Field label="Tags (comma-separated)">
-                        <input value={f.tags.join(", ")} onChange={(e) => set("tags", e.target.value.split(",").map((t) => t.trim()).filter(Boolean))} className={inputCls} />
+                        <input value={f.tags} onChange={(e) => set("tags", e.target.value)} className={inputCls} />
                     </Field>
                     <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="Privacy">
@@ -124,7 +131,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                 </details>
 
                 <div className="flex flex-wrap items-center gap-3">
-                    {editable && <button disabled={!dirty || busy} onClick={() => act(() => editOriginal(p.id, f))} className={`${btnGhost} disabled:opacity-40`}>Save changes</button>}
+                    {editable && <button disabled={!dirty || busy} onClick={() => act(() => editOriginal(p.id, toCopy(f)))} className={`${btnGhost} disabled:opacity-40`}>Save changes</button>}
                     {p.status === "awaiting_approval" && (
                         <button disabled={dirty || busy || p.problems.length > 0} onClick={() => act(() => approveOriginal(p.id))} className={`${btnPrimary} disabled:opacity-40`}>
                             Approve to publish ({p.privacy})
