@@ -17,7 +17,7 @@ claude mcp add openclip -e OPENCLIP_SECRETS_DIR=<OpenClip>/secrets -e OPENCLIP_U
   -- <checkout>/backend/.venv/bin/python <checkout>/backend/mcp_server.py
 ```
 
-OpenClip must be running. If it isn't, each tool call returns an error that says so.
+OpenClip must be running. If it isn't, each tool call returns an error that says so. The backend must also be a build that has `GET /api/v1/originals` and `GET /api/v1/destinations`. On an older build, `list_originals`, `list_destinations` and `publication_status` without a `contentId` return 404.
 
 ## Environment
 

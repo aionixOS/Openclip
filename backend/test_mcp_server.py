@@ -167,7 +167,7 @@ for leak in (lambda m, u, h: (_ for _ in ()).throw(OSError(f"connection reset {h
              lambda m, u, h: (200, json.dumps([{"title": MCP}]).encode())):
     out = mcp_server.Server("http://127.0.0.1:8000", leak).receive(
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_originals", "arguments": {}}}))
-    assert MCP not in out and "REDACTED" in out, out
+    assert MCP not in out and "REDACTED" in out
 
 # --- the mcp token file must be private
 os.chmod(security.token_file("mcp"), 0o644)
@@ -185,6 +185,42 @@ for url in ("http://example.com:8000", "https://127.0.0.1:8000", "http://10.0.0.
         pass
 for url in ("http://127.0.0.1:8000", "http://localhost:3300/", "http://127.0.0.1"):
     mcp_server.Server(url, transport)
+
+# --- the real transport (http.client) against a loopback stub: GET, token, a Host OpenClip accepts, and redirects not followed
+import http.server  # noqa: E402
+import threading  # noqa: E402
+
+seen = []
+
+
+class Stub(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        seen.append((self.command, self.path, self.headers.get("Authorization") == f"Bearer {MCP}", self.headers.get("Host")))
+        if self.path == "/api/v1/destinations":
+            self.send_response(302)
+            self.send_header("Location", "/stolen")
+            self.end_headers()
+            return
+        body = b"[]"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+stub = http.server.HTTPServer(("127.0.0.1", 0), Stub)
+threading.Thread(target=stub.serve_forever, daemon=True).start()
+real = mcp_server.Server(f"http://127.0.0.1:{stub.server_port}")
+r = json.loads(real.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_originals"}})))
+assert data(r["result"]) == []
+r = json.loads(real.receive(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_destinations"}})))
+assert r["result"]["isError"] is True and "302" in r["result"]["content"][0]["text"], r
+stub.shutdown()
+assert seen == [("GET", "/api/v1/originals", True, f"127.0.0.1:{stub.server_port}"),
+                ("GET", "/api/v1/destinations", True, f"127.0.0.1:{stub.server_port}")], seen  # /stolen never requested
 
 # --- real stdio: handshake, bad JSON, unknown tool, a backend that isn't there, EOF exits
 with socket.socket() as s:
