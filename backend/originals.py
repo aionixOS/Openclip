@@ -7,6 +7,7 @@ Publication lifecycle (one row per contentId x destination):
     awaiting_approval -> approved -> uploading -> published
     uploading -> failed_retryable (backs off, tried again) | failed_terminal (needs a person: an edit reopens it)
     a quota wait stays 'approved' with next_attempt_at (deferred, not failed)
+    awaiting_approval | approved -> rejected (a person turned it down before the upload started; terminal, approval cleared)
 An approval is {approved_by, approved_at, approval_hash}. The uploader recomputes the hash before every platform call; a
 mismatch (or a lost rights/destination permission) sends the row back to awaiting_approval and nothing is uploaded.
 A successful upload clears the hash, so one approval is one upload (approved_by/approved_at stay as the audit record).
@@ -39,6 +40,7 @@ PLATFORM = "youtube"
 CATEGORY = "27"  # Education: the essays. The manifest carries no category; per-destination field when a channel needs another
 PRIVACY = ("private", "unlisted", "public")
 EDITABLE = ("awaiting_approval", "approved", "failed_retryable", "failed_terminal")
+REJECTABLE = ("awaiting_approval", "approved")  # before the upload starts
 DUE = ("approved", "failed_retryable", "uploading")  # 'uploading' when picked up = a run that crashed mid-way
 _IN = lambda statuses: "(" + ",".join(f"'{s}'" for s in statuses) + ")"  # constants only, never request data
 _wake = asyncio.Event()
@@ -95,6 +97,10 @@ async def init_schema() -> None:
         for col in ("allow_original INTEGER NOT NULL DEFAULT 0", "monetised INTEGER NOT NULL DEFAULT 1"):
             if col.split()[0] not in existing:
                 await conn.execute(f"ALTER TABLE destinations ADD COLUMN {col}")
+        pub_cols = {r[1] for r in await (await conn.execute("PRAGMA table_info(original_publications)")).fetchall()}
+        for col in ("rejected_by TEXT", "rejected_at TEXT"):
+            if col.split()[0] not in pub_cols:
+                await conn.execute(f"ALTER TABLE original_publications ADD COLUMN {col}")
         await conn.commit()
     finally:
         await conn.close()
@@ -313,6 +319,29 @@ async def api_approve(pub_id: str, request: Request):
                         (request.scope.get("oc_principal") or "ui", utc_now(), approval_hash(p), library.now(), pub_id))
     wake()
     return view(await _pub(pub_id))
+
+
+class RejectIn(BaseModel):
+    reason: Optional[str] = None
+
+
+@router.post("/api/originals/{pub_id}/reject")
+async def api_reject(pub_id: str, body: RejectIn, request: Request):
+    """A person turns a delivery down before its upload starts. Terminal: the approval hash is cleared, so the uploader can
+    never claim the row, and rejected isn't EDITABLE, so no edit reopens it. The reason is kept in error."""
+    refused = lambda st: HTTPException(409, f"Only a publication awaiting approval or approved (not yet uploading) can be rejected (this one is {st})")
+    reason = (body.reason or "").strip()
+    if len(reason) > 1000:
+        raise HTTPException(400, "reason: up to 1000 characters")
+    if (p := await _pub(pub_id))["status"] not in REJECTABLE:
+        raise refused(p["status"])
+    await library._exec(  # one conditional write: an upload that claimed the row in the meantime wins, and the reject is refused below
+        f"""UPDATE original_publications SET status = 'rejected', rejected_by = ?, rejected_at = ?, error = ?, approval_hash = NULL,
+            upload_state = '', next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status IN {_IN(REJECTABLE)}""",
+        (request.scope.get("oc_principal") or "ui", utc_now(), reason or None, library.now(), pub_id))
+    if (p := await _pub(pub_id))["status"] != "rejected":
+        raise refused(p["status"])
+    return view(p)
 
 
 class DestinationOriginalsIn(BaseModel):

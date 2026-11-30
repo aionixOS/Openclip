@@ -110,6 +110,7 @@ Publication, per destination:
   - `failed_retryable` goes back to `uploading` after backoff;
   - `failed_terminal` needs a person.
 - `scheduled` and `published` can go to `revoked` (approval withdrawn; the post is made private).
+- `awaiting_approval` and `approved` (before the upload starts) can go to `rejected`: a person turned it down in OpenClip. It is terminal, and the video is never uploaded to that destination.
 
 Creative Studio mirrors the last-read state into a versioned artifact `delivery/<doc>` and never writes OpenClip state.
 

@@ -2,7 +2,7 @@ import { getApiBaseUrl } from "./api";
 import { Destination, req } from "./library";
 
 // Creative Studio deliveries ("originals"): see backend/originals.py and docs/contracts/CREATIVE-STUDIO-CONTRACT.md.
-export type OriginalStatus = "awaiting_approval" | "approved" | "uploading" | "published" | "failed_retryable" | "failed_terminal";
+export type OriginalStatus = "awaiting_approval" | "approved" | "uploading" | "published" | "failed_retryable" | "failed_terminal" | "rejected";
 export type Privacy = "private" | "unlisted" | "public";
 
 export interface RightsAsset {
@@ -42,6 +42,8 @@ export interface OriginalPublication {
     approved: boolean;
     approved_by: string | null;
     approved_at: string | null;
+    rejected_by: string | null;
+    rejected_at: string | null;
     url: string;
     error: string | null;
     attempts: number;
@@ -60,6 +62,8 @@ export const listOriginals = () => req<OriginalPublication[]>(`/api/originals`);
 export const editOriginal = (id: string, body: CopyInput) =>
     req<OriginalPublication>(`/api/originals/${id}`, { method: "PUT", body: JSON.stringify(body) });
 export const approveOriginal = (id: string) => req<OriginalPublication>(`/api/originals/${id}/approve`, { method: "POST" });
+export const rejectOriginal = (id: string, reason: string) =>
+    req<OriginalPublication>(`/api/originals/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
 export const originalVideoUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/video`;
 export const originalThumbUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/thumb`;
 export const setDestinationOriginals = (id: string, allow_original: boolean, monetised: boolean) =>

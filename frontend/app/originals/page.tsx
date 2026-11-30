@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { CopyInput, OriginalPublication, OriginalStatus, Privacy, approveOriginal, editOriginal, listOriginals, originalThumbUrl, originalVideoUrl } from "@/lib/originals";
+import { CopyInput, OriginalPublication, OriginalStatus, Privacy, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl } from "@/lib/originals";
 import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
 
 const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
@@ -12,8 +12,11 @@ const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
     published: { label: "Uploaded", chip: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30" },
     failed_retryable: { label: "Failed, retrying", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
     failed_terminal: { label: "Failed: needs you", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
+    rejected: { label: "Rejected", chip: "bg-slate-500/15 text-slate-300 ring-slate-400/30" },
 };
 const EDITABLE: OriginalStatus[] = ["awaiting_approval", "approved", "failed_retryable", "failed_terminal"];
+const REJECTABLE: OriginalStatus[] = ["awaiting_approval", "approved"]; // before the upload starts
+const btnReject = "inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 transition disabled:opacity-40";
 
 // publish_at is UTC ("...Z"); the input shows local time
 const toLocal = (iso: string | null) => {
@@ -45,6 +48,8 @@ function Yes({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onChanged: () => void; onError: (m: string) => void }) {
     const [f, setF] = useState<Form>(toForm(copyOf(p)));
     const [busy, setBusy] = useState(false);
+    const [rejecting, setRejecting] = useState(false);
+    const [reason, setReason] = useState("");
     const dirty = JSON.stringify(toCopy(f)) !== JSON.stringify(copyOf(p));
     const editable = EDITABLE.includes(p.status);
     const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
@@ -100,7 +105,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                     {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-300 hover:underline">Open <ExternalLink className="h-3 w-3" /></a>}
                 </div>
                 {p.hook && <p className="text-xs text-slate-500">Hook: {p.hook}</p>}
-                {p.error && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{p.error}</p>}
+                {p.error && p.status !== "rejected" && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{p.error}</p>}
                 {p.problems.length > 0 && <ul className="list-disc rounded-lg bg-amber-500/10 py-2 pl-7 pr-3 text-xs text-amber-100">{p.problems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
 
                 <fieldset disabled={!editable || busy} className="space-y-3">
@@ -138,8 +143,26 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                         </button>
                     )}
                     {dirty && <span className="text-xs text-amber-300">Save first: an edit needs a fresh approval.</span>}
+                    {REJECTABLE.includes(p.status) && !rejecting && (
+                        <button disabled={busy} onClick={() => setRejecting(true)} className={btnReject}>Reject</button>
+                    )}
                     {p.approved && <span className="text-xs text-violet-300">Approved by {p.approved_by} at {p.approved_at}</span>}
+                    {p.status === "rejected" && (
+                        <span className="text-xs text-slate-300">Rejected by {p.rejected_by} at {p.rejected_at}{p.error ? `: ${p.error}` : ""}. It won&apos;t be uploaded.</span>
+                    )}
                 </div>
+                {rejecting && REJECTABLE.includes(p.status) && (
+                    <div className="space-y-3 rounded-xl bg-rose-500/[0.06] p-3 ring-1 ring-inset ring-rose-400/20">
+                        <p className="text-xs text-rose-100">Reject this video for {p.destination_name ?? "this channel"}? It will never be uploaded there, and this can&apos;t be undone.</p>
+                        <Field label="Reason (optional)">
+                            <input value={reason} maxLength={1000} disabled={busy} onChange={(e) => setReason(e.target.value)} className={inputCls} />
+                        </Field>
+                        <div className="flex gap-3">
+                            <button disabled={busy} onClick={() => act(() => rejectOriginal(p.id, reason))} className={btnReject}>Confirm reject</button>
+                            <button disabled={busy} onClick={() => { setRejecting(false); setReason(""); }} className={btnGhost}>Cancel</button>
+                        </div>
+                    </div>
+                )}
             </div>
         </div>
     );

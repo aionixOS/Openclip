@@ -414,6 +414,48 @@ run(library._exec("UPDATE original_publications SET status = 'uploading' WHERE i
 assert client.put(f"/api/originals/{P3}", json={"title": "too late"}, headers=browser).status_code == 409
 assert pub_row(P3)["status"] == "uploading" and pub_row(P3)["title"] == "Edited meanwhile"
 
+# --- reject: a person only, before the upload starts; terminal, and it clears the approval so nothing uploads
+V4, V4SHA = write("essay4.mp4", os.urandom(100_000))
+m4 = manifest(path=V4, sha=V4SHA, targets=[{"destinationId": GG, "privacy": "private", "publishAt": None},
+                                           {"destinationId": MONO, "privacy": "private", "publishAt": None}])
+r = post(m4)
+assert r.status_code == 201, r.text
+R1, R2 = ({p["destinationId"]: p["publicationId"] for p in r.json()["publications"]}[d] for d in (GG, MONO))
+reject = lambda pid, h=browser, **body: client.post(f"/api/originals/{pid}/reject", json=body, headers=h)
+before = inserts()
+for who in ("creative-studio", "mcp"):  # agents and apps can never turn a delivery down (nor approve one)
+    assert reject(R1, bearer(who), reason="agent says no").status_code == 403, who
+assert reject(R1, cookie).status_code == 403 and reject(R1, {**cookie, "x-openclip-csrf": "1"}).status_code == 403  # CSRF, Origin
+assert pub_row(R1)["status"] == "awaiting_approval" and pub_row(R1)["rejected_by"] is None
+assert reject(R1, reason="x" * 1001).status_code == 400
+r = reject(R1, reason="  Wrong thumbnail  ")
+assert r.status_code == 200 and r.json()["status"] == "rejected" and not r.json()["approved"], r.text
+row = pub_row(R1)
+assert row["rejected_by"] == "ui" and row["rejected_at"] and row["error"] == "Wrong thumbnail" and row["approval_hash"] is None, row
+# terminal: not rejected twice, edited, approved or uploaded, and a re-delivery of the same video doesn't revive it
+assert reject(R1).status_code == 409
+assert client.put(f"/api/originals/{R1}", json={"title": "revive"}, headers=browser).status_code == 409
+assert client.post(f"/api/originals/{R1}/approve", headers=browser).status_code == 409
+assert post(m4).status_code == 200 and pub_row(R1)["status"] == "rejected"
+run(originals.run_due(factory))
+assert inserts() == before and pub_row(R1)["status"] == "rejected"
+# approved but not yet uploading -> rejected (empty reason = none); an uploader holding the older snapshot uploads nothing
+assert client.post(f"/api/originals/{R2}/approve", headers=browser).status_code == 200
+snapshot = run(library._rows(originals._SELECT + " WHERE op.id = ?", (R2,)))[0]
+assert reject(R2, reason=" ").status_code == 200
+row = pub_row(R2)
+assert row["status"] == "rejected" and row["approval_hash"] is None and row["error"] is None, row
+run(originals.upload_one(snapshot, factory))
+run(originals.run_due(factory))
+assert inserts() == before and pub_row(R2)["status"] == "rejected"
+run(library._exec("UPDATE original_publications SET status = 'approved' WHERE id = ?", (R2,)))  # forced back: no approval hash, no upload
+run(originals.run_due(factory))
+assert inserts() == before
+# too late once the upload has started or finished
+run(library._exec("UPDATE original_publications SET status = 'uploading', approval_hash = 'claimed' WHERE id = ?", (P3,)))  # claimed mid-upload
+assert reject(P3).status_code == 409 and pub_row(P3)["status"] == "uploading" and pub_row(P3)["approval_hash"] == "claimed"
+assert reject(PID).status_code == 409 and pub_row(PID)["status"] == "published"
+
 # --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
 import inspect  # noqa: E402
 assert "originals.start()" in inspect.getsource(api.on_startup) and "create_task" not in inspect.getsource(originals.init_schema)

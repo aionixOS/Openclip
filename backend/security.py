@@ -242,12 +242,13 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/api/destinations/{dest_id}/connect"): UI,
     ("POST", "/api/destinations/{dest_id}/disconnect"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
-    # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, previews and sets the flags
+    # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags
     ("POST", "/api/v1/ingest"): UI_CS,
     ("GET", "/api/v1/assets/{content_id}"): UI_MCP_CS,
     ("GET", "/api/originals"): UI,
     ("PUT", "/api/originals/{pub_id}"): UI,
     ("POST", "/api/originals/{pub_id}/approve"): UI,
+    ("POST", "/api/originals/{pub_id}/reject"): UI,
     ("GET", "/api/originals/{pub_id}/video"): UI,
     ("GET", "/api/originals/{pub_id}/thumb"): UI,
     ("PUT", "/api/destinations/{dest_id}/originals"): UI,
