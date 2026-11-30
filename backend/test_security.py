@@ -126,6 +126,18 @@ for p in ("ui", "mcp"):
     assert client.get("/api/dashboard", headers=bearer(p)).status_code == 200, p
 assert client.get("/api/dashboard", headers=bearer("creative-studio")).status_code == 403
 
+# the mcp principal (the agent's MCP server) only ever reads: no write route lists it
+assert not [k for k, who in security.POLICY.items() if "mcp" in who and k[0] != "GET"], "mcp must stay read-only"
+import originals  # noqa: E402
+asyncio.run(originals.init_schema())
+for path in ("/api/v1/originals", "/api/v1/destinations"):  # the agent's read-only views of the originals queue and upload channels
+    assert security.POLICY.get(("GET", path)) == security.UI_MCP, path
+    for p in ("ui", "mcp"):
+        assert client.get(path, headers=bearer(p)).status_code == 200, (path, p)
+    assert client.get(path, headers=bearer("creative-studio")).status_code == 403, path
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        assert client.request(method, path, json={}, headers=bearer("mcp")).status_code == 405, (method, path)
+
 # unmatched paths: 401 without credentials, 404 with
 assert client.get("/nope").status_code == 401 and client.get("/nope", headers=bearer("mcp")).status_code == 404
 # the unmatched-path / missing-policy fallbacks are default deny
