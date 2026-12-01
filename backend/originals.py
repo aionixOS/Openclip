@@ -13,6 +13,10 @@ mismatch (or a lost rights/destination permission) sends the row back to awaitin
 A successful upload clears the hash, so one approval is one upload (approved_by/approved_at stay as the audit record).
 Uploads happen when publishAt is due (or at once when it is null) with exactly the approved privacy, so a video approved
 as private never goes public on a YouTube timer.
+Instagram destinations get a Reel (instagram.py). A Reel is always public and can't be scheduled, so only an approval with
+privacy 'public' passes, and it posts when publishAt is due. While media_publish is in flight upload_state is 'publishing';
+a row found that way, or a publish that got no answer, stops at failed_terminal (it may be live, and can't be looked up).
+Threads destinations take the same path (META below) with a 500-character post and one topic hashtag.
 """
 import asyncio
 import hashlib
@@ -29,6 +33,7 @@ from fastapi.responses import FileResponse  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
 import database  # type: ignore
+import instagram  # type: ignore
 import library  # type: ignore
 import publisher  # type: ignore
 
@@ -36,7 +41,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 ORIGINALS_DIR = os.path.abspath(os.getenv("OPENCLIP_ORIGINALS_DIR", os.path.join(library.DEFAULT_LIBRARY_DIR, "cs-originals")))
-PLATFORM = "youtube"
 CATEGORY = "27"  # Education: the essays. The manifest carries no category; per-destination field when a channel needs another
 PRIVACY = ("private", "unlisted", "public")
 EDITABLE = ("awaiting_approval", "approved", "failed_retryable", "failed_terminal")
@@ -161,8 +165,26 @@ def youtube_description(p: dict, rights: dict) -> str:
     return "\n\n".join(x for x in parts if x)
 
 
+META = {"instagram": 2200, "threads": 500}  # Meta platforms posted through instagram.py, and their caption limit
+
+
+def instagram_caption(p: dict, rights: dict) -> str:
+    """The approved caption (or, when it is empty, the title and description), the hashtags without #Shorts (Threads:
+    only the first, its one topic), then the attribution lines. Never cut to fit: copy_problems refuses it instead."""
+    text = p["caption"].strip() or "\n\n".join(x for x in (p["title"].strip(), p["description"].strip()) if x)
+    tags = [t for t in json.loads(p["hashtags"]) if t.lower() != "#shorts"]
+    tags = " ".join(tags[:1] if p["platform"] == "threads" else tags)
+    return "\n\n".join(x for x in (text, tags, "\n".join(rights.get("attribution") or [])) if x)
+
+
 def copy_problems(p: dict, rights: dict) -> list[str]:
-    """YouTube's limits on what will actually be sent."""
+    """The platform's limits on what will actually be sent."""
+    if limit := META.get(p["platform"]):
+        name = library.PLATFORM_NAMES[p["platform"]]
+        out = [] if p["privacy"] == "public" else [f"{name} has no private or unlisted posts: set privacy to public (it posts publicly when due)"]
+        if len(cap := instagram_caption(p, rights)) > limit:
+            out.append(f"caption with hashtags and attribution is {len(cap)} characters ({name} allows {limit})")
+        return out
     out = []
     if not p["title"].strip() or len(p["title"]) > 100:
         out.append("title must be 1-100 characters")
@@ -176,7 +198,7 @@ def copy_problems(p: dict, rights: dict) -> list[str]:
 
 def approval_hash(p: dict) -> str:
     """sha256 of the canonical JSON (sorted keys, no whitespace) of the contract's field list (section 6).
-    account = the YouTube channel the destination is connected to, so reconnecting to another account needs a new approval."""
+    account = the YouTube channel (or Instagram user) the destination is connected to, so reconnecting to another account needs a new approval."""
     fields = {"contentId": p["content_id"], "destinationId": p["destination_id"], "platform": p["platform"], "account": p["account"],
               "title": p["title"], "description": p["description"], "caption": p["caption"], "hashtags": json.loads(p["hashtags"]),
               "tags": json.loads(p["tags"]), "thumbnailSha256": p["thumbnail_sha256"], "privacy": p["privacy"], "publishAt": p["publish_at"]}
@@ -205,7 +227,8 @@ def original_body(p: dict, rights: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 _SELECT = """SELECT op.*, a.content_id, a.path, a.thumbnail_path, a.thumbnail_sha256, a.manifest, a.status AS asset_status,
-                    d.name AS destination_name, d.yt_channel_id AS account, d.yt_channel_title, d.allow_original, d.monetised
+                    d.name AS destination_name, CASE WHEN d.platform IN ('instagram', 'threads') THEN d.ig_user_id ELSE d.yt_channel_id END AS account,
+                    d.yt_channel_title, d.ig_username, d.allow_original, d.monetised
              FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
              LEFT JOIN destinations d ON d.id = op.destination_id"""
 
@@ -226,6 +249,7 @@ def view(p: dict) -> dict:
                monetised=bool(p["monetised"]), approved=bool(p["approval_hash"]), has_thumbnail=bool(p["thumbnail_path"]),
                rights=rights, source=manifest.get("source"), file=manifest.get("file"), hook=manifest["copy"].get("hook"),
                youtube_description=youtube_description(p, rights),
+               instagram_caption=instagram_caption(p, rights) if p["platform"] in META else None,
                problems=copy_problems(p, rights) + rights_problems(rights) + destination_problems(
                    _dest_of(p), rights, p["destination_id"]))
     return out
@@ -395,9 +419,51 @@ async def _fail_or_retry(p: dict, e: Exception) -> None:
                         (status, msg, attempts, nxt, library.now(), p["id"]))
 
 
+LOST = "lost contact with Meta while posting, so it may be live: check the account, and edit and approve again only if it isn't there"
+
+
+async def post_reel(p: dict, rights: dict) -> None:
+    """The Instagram/Threads branch of upload_one, on a claimed row. Preparing (Meta fetches the file) posts nothing, so it
+    is safe to retry. The publish call is the one irreversible step: it is marked first, and only an answered refusal is retried."""
+    name = library.PLATFORM_NAMES[p["platform"]]
+    try:
+        tok = instagram._load_token(p["destination_id"])
+        if not instagram.matches(tok, p["platform"]):
+            raise instagram.IGError("reconnect", f"No {name} token for this destination: paste one on the Channels page")
+        cid = await asyncio.to_thread(instagram.prepare, tok["access_token"], tok["user_id"], p["path"], instagram_caption(p, rights), tok.get("graph", instagram.GRAPH))
+    except Exception as e:
+        await _fail_or_retry(p, e)
+        return
+    q = await _pub(p["id"])  # processing can take 15 minutes: check again right before the call that can't be undone
+    tok = instagram._load_token(p["destination_id"])
+    problems = destination_problems(_dest_of(q), rights, q["destination_id"])
+    if q["approval_hash"] != approval_hash(q) or not instagram.matches(tok, q["platform"]) or str(tok["user_id"]) != str(q["account"]) or problems:
+        await _reopen(q["id"], "Not posted: " + ("; ".join(problems) or f"the {name} account changed since it was approved"))
+        return
+    await library._exec("UPDATE original_publications SET upload_state = 'publishing', updated_at = ? WHERE id = ?", (library.now(), p["id"]))
+    try:
+        mid, link = await asyncio.to_thread(instagram.publish, tok["access_token"], tok["user_id"], cid, tok.get("graph", instagram.GRAPH))
+    except Exception as e:
+        if isinstance(e, instagram.IGError) and not e.unanswered:  # Meta answered with an error: nothing was posted
+            await _fail_or_retry(p, e)
+        else:  # no answer: it may be live, so stop (upload_state stays 'publishing')
+            await library._exec("UPDATE original_publications SET status = 'failed_terminal', error = ?, updated_at = ? WHERE id = ?",
+                                (f"{LOST} ({type(e).__name__})", library.now(), p["id"]))
+        return
+    await library._exec(
+        """UPDATE original_publications SET status = 'published', platform_video_id = ?, url = ?, upload_state = 'done', approval_hash = NULL,
+           error = NULL, attempts = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ?""",
+        (mid, link, library.now(), p["id"]))
+    logger.info("Posted original %s to %s as %s media %s", p["content_id"][:19], p["destination_name"], name, mid)
+
+
 async def upload_one(snapshot: dict, yt_factory: Callable) -> None:
     p = await _pub(snapshot["id"])  # the snapshot may be minutes old (earlier uploads in this run): decide on the row as it is now
     if p["status"] not in DUE:
+        return
+    if p["upload_state"] == "publishing":  # first, before anything clears it: a run died inside media_publish
+        await library._exec("UPDATE original_publications SET status = 'failed_terminal', error = ?, updated_at = ? WHERE id = ?",
+                            (LOST, library.now(), p["id"]))
         return
     rights = json.loads(p["manifest"])["rights"]
     if not p["approval_hash"] or p["approval_hash"] != approval_hash(p):
@@ -410,6 +476,9 @@ async def upload_one(snapshot: dict, yt_factory: Callable) -> None:
                             WHERE id = ? AND approval_hash = ? AND status IN {_IN(DUE)}""", (library.now(), p["id"], p["approval_hash"]))
     p = await _pub(p["id"])  # claimed: edits are refused from here on (uploading isn't editable)
     if p["status"] != "uploading" or p["approval_hash"] != approval_hash(p):
+        return
+    if p["platform"] in META:
+        await post_reel(p, rights)
         return
     note = None
     try:
@@ -447,7 +516,8 @@ async def run_due(yt_factory: Callable, connected: Callable[[str], bool] = lambd
     """Upload approved publications whose publishAt is due or null ('uploading' = a run that crashed mid-way)."""
     rows = await library._rows(_SELECT + f""" WHERE op.status IN {_IN(DUE)}
                                              AND (op.next_attempt_at IS NULL OR op.next_attempt_at <= ?)
-                                             AND (op.publish_at IS NULL OR op.publish_at <= ?) ORDER BY op.approved_at""",
+                                             AND (op.publish_at IS NULL OR op.publish_at <= ?)
+                                           ORDER BY op.platform != 'youtube', op.approved_at""",  # a Reel can wait 15 min on Meta: last
                                (library.now(), utc_now()))
     for p in rows:
         if connected(p["destination_id"]):
@@ -457,7 +527,8 @@ async def run_due(yt_factory: Callable, connected: Callable[[str], bool] = lambd
 async def _loop() -> None:
     while True:
         try:
-            await run_due(publisher._service, lambda d: bool(publisher.service_factory) or os.path.exists(publisher.token_path(d)))
+            await run_due(publisher._service, lambda d: bool(publisher.service_factory) or os.path.exists(publisher.token_path(d))
+                          or os.path.exists(instagram.token_path(d)))
         except Exception:
             logger.exception("Originals upload tick failed")
         try:

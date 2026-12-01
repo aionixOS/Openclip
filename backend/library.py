@@ -31,6 +31,8 @@ DEFAULT_LIBRARY_DIR = os.path.abspath(os.getenv("LIBRARY_DIR", os.path.join(ROOT
 
 USAGE_RIGHTS = ("none", "permission", "licensed", "own", "campaign")  # a source creator's documented permission for us to publish clips of their content
 CAMPAIGN_PLATFORMS = ("youtube", "tiktok", "instagram", "x")
+PLATFORMS = ("youtube", "instagram", "threads")  # where a destination publishes
+PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "threads": "Threads", "tiktok": "TikTok", "x": "X"}
 EVIDENCE_DIR = os.path.join(ROOT, "data", "evidence")
 REVIEW_STATUSES = ("generated", "ready", "rejected")
 PUBLICATION_STATUSES = ("not_uploaded", "uploaded", "scheduled", "published", "failed")
@@ -87,7 +89,7 @@ def next_slot(slots: str, taken: set[str], after: datetime) -> str:
         day = date.fromordinal(day.toordinal() + 1)
 
 
-def source_rights_ok(clip: dict) -> tuple[bool, str]:
+def source_rights_ok(clip: dict, platform: str = "youtube") -> tuple[bool, str]:
     """
     The rights gate: a clip made from a creator's content may be approved, scheduled and uploaded only when the source
     has documented usage rights (permission, licence or our own content) with evidence. Credit alone is not permission.
@@ -107,8 +109,8 @@ def source_rights_ok(clip: dict) -> tuple[bool, str]:
             return False, "the campaign authorization record is incomplete; record it again on the Channels page"
         if not (t.get("joined") and t.get("rules_checked")):
             return False, f"campaign '{name}' is not active (not joined, ended, or its rules not checked)"
-        if "youtube" not in t.get("platforms", []):
-            return False, f"campaign '{name}' doesn't cover YouTube"
+        if platform not in t.get("platforms", []):
+            return False, f"campaign '{name}' doesn't cover {PLATFORM_NAMES.get(platform, platform)}"
         if t.get("streams_only", True) and not (clip.get("source_kind") == "live" or clip.get("source_live_status") == "was_live"):
             return False, f"outside campaign '{name}': it only covers streams, and this source isn't a recorded livestream"
         if not clip.get("source_title") or not in_scope:
@@ -116,9 +118,9 @@ def source_rights_ok(clip: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def campaign_terms(clip: dict) -> Optional[dict]:
+def campaign_terms(clip: dict, platform: str = "youtube") -> Optional[dict]:
     """The campaign whose rules this clip publishes under (disclosure etc.), or None when its rights aren't a campaign."""
-    return json.loads(clip["source_rights_terms"]) if clip.get("source_rights") == "campaign" and source_rights_ok(clip)[0] else None
+    return json.loads(clip["source_rights_terms"]) if clip.get("source_rights") == "campaign" and source_rights_ok(clip, platform)[0] else None
 
 
 def approval_problems(clip: dict) -> list[str]:
@@ -267,7 +269,8 @@ async def init_schema() -> None:
                          "usage_rights_terms TEXT NOT NULL DEFAULT ''"],  # JSON for a campaign: name, url, screenshot, scope, platforms, rules
             "destinations": ["slots TEXT NOT NULL DEFAULT '12:00,18:00'", "strategy TEXT NOT NULL DEFAULT 'streamer'",
                              f"timezone TEXT NOT NULL DEFAULT '{LOCAL_TZ}'", "yt_channel_id TEXT", "yt_channel_title TEXT",
-                             "yt_refresh_expires_at TEXT"],  # set when Google limits the sign-in (app in Testing: 7 days); NULL = no expiry
+                             "yt_refresh_expires_at TEXT",
+                             "platform TEXT NOT NULL DEFAULT 'youtube'", "ig_user_id TEXT", "ig_username TEXT"],  # set when Google limits the sign-in (app in Testing: 7 days); NULL = no expiry
             # NULL include = use the source channel's title filter; '' = every title. exclude adds to the channel's.
             "routes": ["include_filter TEXT", "exclude_filter TEXT NOT NULL DEFAULT ''"],
             "publications": ["scheduled_at TEXT", "error TEXT", "upload_state TEXT NOT NULL DEFAULT ''", "attempts INTEGER NOT NULL DEFAULT 0",
@@ -540,10 +543,13 @@ class DestinationIn(BaseModel):
     slots: str = "12:00,18:00"
     strategy: str = "streamer"
     timezone: str = LOCAL_TZ
+    platform: str = "youtube"
 
 
 def _validate_dest(body: "DestinationIn") -> None:
     from zoneinfo import ZoneInfo
+    if body.platform not in PLATFORMS:
+        raise HTTPException(400, f"Platform must be one of {', '.join(PLATFORMS)}")
     if body.strategy not in strategies.STRATEGIES:
         raise HTTPException(400, f"strategy must be one of {list(strategies.STRATEGIES)}")
     try:
@@ -572,8 +578,8 @@ async def api_create_destination(body: DestinationIn):
         raise HTTPException(409, "Destination already exists")
     did = str(uuid.uuid4())
     _validate_dest(body)
-    await _exec("INSERT INTO destinations (id, name, url, slots, strategy, timezone, created_at) VALUES (?,?,?,?,?,?,?)",
-                (did, body.name.strip(), body.url.strip(), _validate_slots(body.slots), body.strategy, body.timezone, now()))
+    await _exec("INSERT INTO destinations (id, name, url, slots, strategy, timezone, platform, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (did, body.name.strip(), body.url.strip(), _validate_slots(body.slots), body.strategy, body.timezone, body.platform, now()))
     return (await _rows("SELECT * FROM destinations WHERE id = ?", (did,)))[0]
 
 
@@ -582,8 +588,8 @@ async def api_update_destination(dest_id: str, body: DestinationIn):
     if not body.name.strip():
         raise HTTPException(400, "Name is required")
     _validate_dest(body)
-    await _exec("UPDATE destinations SET name = ?, url = ?, slots = ?, strategy = ?, timezone = ? WHERE id = ?",
-                (body.name.strip(), body.url.strip(), _validate_slots(body.slots), body.strategy, body.timezone, dest_id))
+    await _exec("UPDATE destinations SET name = ?, url = ?, slots = ?, strategy = ?, timezone = ?, platform = ? WHERE id = ?",
+                (body.name.strip(), body.url.strip(), _validate_slots(body.slots), body.strategy, body.timezone, body.platform, dest_id))
     return (await _rows("SELECT * FROM destinations WHERE id = ?", (dest_id,)))[0]
 
 

@@ -120,6 +120,8 @@ def disclosed_copy(path: str, clip_id: str) -> str:
 
 def classify_error(e: Exception) -> tuple[str, str]:
     """('retry'|'wait'|'reconnect'|'fatal', message)."""
+    if getattr(e, "kind", None) in ("retry", "wait", "reconnect", "fatal"):  # other platforms' errors arrive classified
+        return e.kind, str(e)
     from googleapiclient.errors import HttpError  # type: ignore
     from google.auth.exceptions import RefreshError  # type: ignore
     if isinstance(e, RefreshError):
@@ -264,15 +266,16 @@ def notify(title: str, text: str) -> None:
                       "-e", "end run", title, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def go_live_alert(clip: dict, vid: str, live_at: datetime) -> None:
+def go_live_alert(clip: dict, vid: str, live_at: datetime, url: Optional[str] = None, platform: str = "youtube") -> None:
     """A campaign Short just went public: Content Rewards wants it submitted within 30 minutes of that, so say so now."""
-    terms = library.campaign_terms(clip)
+    terms = library.campaign_terms(clip, platform)
     if not terms:
         return
+    url = url or f"https://www.youtube.com/shorts/{vid}"
     due = (live_at.astimezone() + timedelta(minutes=30)).strftime("%H:%M")
-    logger.warning("Campaign Short %s is public: submit https://www.youtube.com/shorts/%s to %s by %s", clip["id"], vid, terms["name"], due)
+    logger.warning("Campaign post %s is public: submit %s to %s by %s", clip["id"], url, terms["name"], due)
     try:
-        notify(f"Submit to {terms['name']} by {due}", f"{clip['title']} is live: youtube.com/shorts/{vid}")
+        notify(f"Submit to {terms['name']} by {due}", f"{clip['title']} is live: {url.split('://')[-1]}")
     except OSError as e:  # the log line above still carries it
         logger.error("Couldn't show the go-live notification: %s", e)
 
@@ -294,6 +297,7 @@ async def _due() -> list[dict]:
         """SELECT pb.*, d.timezone, d.name AS destination_name FROM publications pb
            JOIN destinations d ON d.id = pb.destination_id JOIN clips c ON c.id = pb.clip_id
            WHERE pb.status = 'scheduled' AND pb.platform_video_id = '' AND c.review_status = 'ready' AND pb.approved_at IS NOT NULL
+             AND COALESCE(d.platform, 'youtube') = 'youtube'
              AND pb.scheduled_at IS NOT NULL AND (pb.next_attempt_at IS NULL OR pb.next_attempt_at <= ?)
            ORDER BY pb.scheduled_at""", (library.now(),))
 
@@ -457,6 +461,7 @@ async def revoke_unapproved() -> None:
 
 
 async def tick() -> None:
+    import instagram  # type: ignore  # local: instagram imports this module
     await revoke_unapproved()
     await unapproved_slots()
     connected = {d["id"] for d in await library._rows("SELECT id FROM destinations") if service_factory or os.path.exists(token_path(d["id"]))}
@@ -465,6 +470,10 @@ async def tick() -> None:
             await upload_one(pb)
     await sync_schedules()
     await confirm_published()
+    try:
+        await instagram.tick()  # last: a Reel waits on Meta's processing, YouTube work shouldn't wait on it
+    except Exception:
+        logger.exception("Instagram tick failed")
     global _stats_at
     if _stats_at is None or datetime.now() - _stats_at >= STATS_EVERY:
         _stats_at = datetime.now()

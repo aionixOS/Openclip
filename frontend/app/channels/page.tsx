@@ -6,7 +6,7 @@ import { Pencil, Plus, Radio, Trash2, X } from "lucide-react";
 import {
     Channel, ChannelInput, Destination, Route, listChannels, createChannel, updateChannel,
     listDestinations, createDestination, deleteDestination, updateDestination, listRoutes, setRoutes, STATUS_META, RouteFilters,
-    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, setRights, UsageRights, CampaignInput, CampaignTerms, CampaignPlatform,
+    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, connectInstagram, disconnectInstagram, setRights, UsageRights, CampaignInput, CampaignTerms, CampaignPlatform,
 } from "@/lib/library";
 import { getCaptionStyles } from "@/lib/api";
 import { setDestinationOriginals } from "@/lib/originals";
@@ -271,7 +271,7 @@ export default function ChannelsPage() {
     const [captionStyles, setCaptionStyles] = useState<CaptionStyle[]>([]);
     const [editing, setEditing] = useState<Channel | null | "new">(null);
     const [error, setError] = useState("");
-    const [newDest, setNewDest] = useState({ name: "", url: "" });
+    const [newDest, setNewDest] = useState<{ name: string; url: string; platform: Destination["platform"] }>({ name: "", url: "", platform: "youtube" });
 
     const load = useCallback(async () => {
         try {
@@ -303,8 +303,8 @@ export default function ChannelsPage() {
     const addDest = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            await createDestination(newDest.name, newDest.url);
-            setNewDest({ name: "", url: "" });
+            await createDestination(newDest.name, newDest.url, undefined, newDest.platform);
+            setNewDest({ name: "", url: "", platform: "youtube" });
             load();
         } catch (e) { setError((e as Error).message); }
     };
@@ -378,11 +378,14 @@ export default function ChannelsPage() {
             <div className={`${card} divide-y divide-white/[0.06]`}>
                 {destinations.map((d) => {
                     const conn = pub?.destinations.find((x) => x.id === d.id);
+                    const pn = d.platform === "threads" ? "Threads" : "Instagram"; // Meta platforms share the token flow
                     return (
                     <div key={d.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
                         <div className="min-w-0">
                             <span className="font-semibold text-white">{d.name}</span>
-                            {conn?.connected
+                            {d.platform !== "youtube"
+                                ? (d.ig_username ? <span className="ml-2 text-xs text-emerald-300">● {pn}: @{d.ig_username}</span> : <span className="ml-2 text-xs text-slate-500">○ {pn} not connected</span>)
+                                : conn?.connected
                                 ? <span className="ml-2 text-xs text-emerald-300">● YouTube: {conn.yt_channel_title ?? "connected"}
                                     {conn.yt_refresh_expires_at && <span className="ml-2 text-amber-300">sign-in expires {conn.yt_refresh_expires_at} (Google app is in Testing: publish it, then reconnect)</span>}</span>
                                 : <span className="ml-2 text-xs text-slate-500">○ not connected</span>}
@@ -402,7 +405,23 @@ export default function ChannelsPage() {
                             <Toggle checked={!!d.allow_original} onChange={(v) => saveOriginals(d, v, !!d.monetised)} label={`Accept Creative Studio originals on ${d.name}`} /></span>
                         <span className="flex items-center gap-2 text-xs text-slate-500" title="A monetised channel refuses originals that aren't cleared for commercial use">Monetised
                             <Toggle checked={!!d.monetised} onChange={(v) => saveOriginals(d, !!d.allow_original, v)} label={`${d.name} is monetised`} /></span>
-                        {conn?.connected
+                        {d.platform !== "youtube"
+                            ? (d.ig_username
+                                ? <button onClick={async () => { if (confirm(`Disconnect ${pn} @${d.ig_username} from ${d.name}? Approved posts will wait until you reconnect.`)) { try { await disconnectInstagram(d.id); load(); } catch (e) { setError((e as Error).message); } } }} className={`${btnGhost} !py-1.5 text-xs`}>Disconnect</button>
+                                : <form className="flex items-center gap-2" onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    const f = e.currentTarget, t = (f.elements.namedItem("token") as HTMLInputElement).value, id = (f.elements.namedItem("ig_user_id") as HTMLInputElement | null)?.value.trim();
+                                    try { const r = await connectInstagram(d.id, t, id); f.reset(); setNotice(`${pn} @${r.username} connected. Approved posts go out at ${d.name}'s posting times.`); load(); } catch (err) { setError((err as Error).message); }
+                                }}>
+                                    {d.platform === "threads"
+                                        ? <input name="token" type="password" required autoComplete="off" placeholder="Threads access token" className={`${inputCls} !w-48 text-xs`} aria-label={`Threads access token for ${d.name}`} title="A Threads user token with threads_basic and threads_content_publish (Meta App Dashboard > Use cases > Access the Threads API)" />
+                                        : <>
+                                    <input name="token" type="password" required autoComplete="off" placeholder="Instagram access token" className={`${inputCls} !w-48 text-xs`} aria-label={`Instagram access token for ${d.name}`} title="Meta App Dashboard > Instagram > Generate access tokens > Generate token" />
+                                    <input name="ig_user_id" inputMode="numeric" pattern="\d+" autoComplete="off" placeholder="Account ID (Unified login)" className={`${inputCls} !w-44 text-xs`} aria-label={`Instagram account ID for ${d.name}, needed for a Unified login token`} title="The number under the account name in Meta App Dashboard > Instagram > Generate access tokens. Leave empty for an Instagram Login token." />
+                                        </>}
+                                    <button type="submit" className={`${btnPrimary} !py-1.5 text-xs`}>Connect {pn}</button>
+                                </form>)
+                            : conn?.connected
                             ? <button onClick={async () => { if (confirm(`Disconnect YouTube for ${d.name}? Scheduled uploads will wait until you reconnect.`)) { await disconnectDestination(d.id); load(); } }} className={`${btnGhost} !py-1.5 text-xs`}>Disconnect</button>
                             : <a href={connectUrl(d.id)} aria-disabled={!pub?.client_configured} className={`${btnPrimary} !py-1.5 text-xs ${pub?.client_configured ? "" : "pointer-events-none opacity-40"}`}>Connect YouTube</a>}
                         <button onClick={() => removeDest(d)} className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-rose-300" aria-label={`Remove ${d.name}`}><Trash2 className="h-4 w-4" /></button>
@@ -411,7 +430,12 @@ export default function ChannelsPage() {
                 })}
                 <form onSubmit={addDest} className="flex flex-col gap-2 p-4 sm:flex-row">
                     <input required value={newDest.name} onChange={(e) => setNewDest({ ...newDest, name: e.target.value })} placeholder="Channel name" className={inputCls} aria-label="Upload channel name" />
-                    <input value={newDest.url} onChange={(e) => setNewDest({ ...newDest, url: e.target.value })} placeholder="https://www.youtube.com/@yourchannel (optional)" className={inputCls} aria-label="Upload channel URL" />
+                    <select value={newDest.platform} onChange={(e) => setNewDest({ ...newDest, platform: e.target.value as Destination["platform"] })} className={`${inputCls} sm:!w-36`} aria-label="Platform">
+                        <option value="youtube" className="bg-slate-900">YouTube</option>
+                        <option value="instagram" className="bg-slate-900">Instagram</option>
+                        <option value="threads" className="bg-slate-900">Threads</option>
+                    </select>
+                    <input value={newDest.url} onChange={(e) => setNewDest({ ...newDest, url: e.target.value })} placeholder={newDest.platform === "instagram" ? "https://www.instagram.com/youraccount (optional)" : newDest.platform === "threads" ? "https://www.threads.net/@youraccount (optional)" : "https://www.youtube.com/@yourchannel (optional)"} className={inputCls} aria-label="Upload channel URL" />
                     <button type="submit" className={`${btnGhost} flex-none`}><Plus className="h-4 w-4" /> Add</button>
                 </form>
             </div>

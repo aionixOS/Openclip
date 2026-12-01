@@ -75,6 +75,7 @@ import effects  # type: ignore
 import learning  # type: ignore
 import qa  # type: ignore
 import originals  # type: ignore
+import instagram  # type: ignore
 import ingest  # type: ignore
 import json
 import numpy as np
@@ -123,6 +124,7 @@ app.mount("/files", StaticFiles(directory=TMP_DIR), name="files")
 app.include_router(library.router)
 app.include_router(production.router)
 app.include_router(publisher.router)
+app.include_router(instagram.router)
 app.include_router(originals.router)
 app.include_router(ingest.router)
 

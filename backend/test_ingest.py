@@ -458,6 +458,183 @@ run(library._exec("UPDATE original_publications SET status = 'uploading', approv
 assert reject(P3).status_code == 409 and pub_row(P3)["status"] == "uploading" and pub_row(P3)["approval_hash"] == "claimed"
 assert reject(PID).status_code == 409 and pub_row(PID)["status"] == "published"
 
+# --- Instagram destinations: an approved original posts as a Reel through instagram.py (fake Graph API, no tunnel)
+from contextlib import contextmanager  # noqa: E402
+import instagram  # noqa: E402
+
+ig_calls, ig_posts, ig_served, ig_publish_fail, ig_on_media = [], [], [], [], []
+
+
+def fake_graph(method, path, token, params):
+    assert token == "TKN"
+    ig_calls.append((method, path, params))
+    if path == "me":
+        return {"user_id": 1784, "username": "goldengeeks"}  # a number: the token file keeps it, the destinations row stores text
+    if path.endswith("/media"):
+        if ig_on_media:
+            ig_on_media.pop()()
+        return {"id": f"c{len(ig_calls)}"}
+    if path.endswith("/media_publish"):
+        if ig_publish_fail:
+            raise ig_publish_fail.pop(0)
+        ig_posts.append(params["creation_id"])
+        return {"id": "m" + params["creation_id"]}
+    if params.get("fields") == "status_code,status":
+        return {"status_code": "FINISHED"}
+    if params.get("fields") == "permalink":
+        return {"permalink": f"https://www.instagram.com/reel/{path}/"}
+    raise AssertionError((method, path, params))
+
+
+@contextmanager
+def fake_serve(path):
+    ig_served.append(path)
+    yield "https://x.trycloudflare.com/one.mp4"
+
+
+instagram.graph_call, instagram.serve_override = fake_graph, fake_serve
+IG = run(library.api_create_destination(library.DestinationIn(name="Golden Geeks IG", platform="instagram")))["id"]
+assert client.put(f"/api/destinations/{IG}/originals", json={"allow_original": True, "monetised": False}, headers=browser).status_code == 200
+assert client.post(f"/api/instagram/{IG}/token", json={"access_token": "TKN"}, headers=browser).status_code == 200
+V5, V5SHA = write("reel.mp4", os.urandom(100_000))
+r = post(manifest(path=V5, sha=V5SHA, copy__hashtags=["#AI", "#Shorts"], targets=[{"destinationId": IG, "privacy": "private", "publishAt": None}]))
+assert r.status_code == 201 and r.json()["publications"][0]["platform"] == "instagram", r.text  # the destination's platform, not youtube
+I1 = r.json()["publications"][0]["publicationId"]
+ig_edit = lambda pid, **kw: client.put(f"/api/originals/{pid}", json={"title": "The Next Software Factory", "description": "Why agents are not a factory.",
+                                                                     "caption": "agents != factory", "hashtags": ["#AI", "#Shorts"], "privacy": "public", **kw}, headers=browser)
+ig_approve = lambda pid: client.post(f"/api/originals/{pid}/approve", headers=browser)
+# a Reel is always public: an approval as private is refused, never quietly posted publicly
+r = ig_approve(I1)
+assert r.status_code == 400 and "Instagram has no private" in r.text, r.text
+assert ig_edit(I1).status_code == 200 and ig_approve(I1).status_code == 200
+it = next(x for x in client.get("/api/originals", headers=cookie).json() if x["id"] == I1)
+assert it["instagram_caption"] == f"agents != factory\n\n#AI\n\n{ATTRIB}" and it["ig_username"] == "goldengeeks", it  # no #Shorts; attribution kept
+long = ig_edit(I1, caption="x" * 2200)  # over 2200 once hashtags and attribution are added: refused, not cut
+assert long.status_code == 200 and ig_approve(I1).status_code == 400
+assert ig_edit(I1).status_code == 200 and ig_approve(I1).status_code == 200
+before = inserts()
+# a refused publish (Meta answered) retries; a limit defers; then it posts exactly once
+ig_publish_fail.append(instagram.IGError("retry", "Instagram server error (2): try later"))
+run(originals.run_due(factory))
+row = pub_row(I1)
+assert row["status"] == "failed_retryable" and row["upload_state"] == "" and row["attempts"] == 1 and not ig_posts, row
+run(library._exec("UPDATE original_publications SET next_attempt_at = NULL WHERE id = ?", (I1,)))
+ig_publish_fail.append(instagram.IGError("wait", "Instagram limit reached (4): slow down"))
+run(originals.run_due(factory))
+assert pub_row(I1)["status"] == "approved" and pub_row(I1)["next_attempt_at"] and not ig_posts  # deferred, not failed
+run(library._exec("UPDATE original_publications SET next_attempt_at = NULL WHERE id = ?", (I1,)))
+run(originals.run_due(factory))
+row = pub_row(I1)
+assert row["status"] == "published" and row["upload_state"] == "done" and row["approval_hash"] is None and len(ig_posts) == 1, row
+assert row["platform_video_id"] == "m" + ig_posts[0] and row["url"] == f"https://www.instagram.com/reel/m{ig_posts[0]}/"
+media = [p for m_, path, p in ig_calls if path.endswith("/media")][-1]
+assert media["caption"] == f"agents != factory\n\n#AI\n\n{ATTRIB}" and media["media_type"] == "REELS"
+assert ig_served[-1] == os.path.join(originals.ORIGINALS_DIR, f"{V5SHA}.mp4") and inserts() == before  # OpenClip's copy; nothing to YouTube
+run(originals.run_due(factory))
+assert len(ig_posts) == 1  # one approval, one Reel
+# a publish that got no answer stops: it may be live, and Instagram has no marker to look it up by
+V6, V6SHA = write("reel2.mp4", os.urandom(100_000))
+I2 = post(manifest(path=V6, sha=V6SHA, targets=[{"destinationId": IG, "privacy": "public", "publishAt": None}])).json()["publications"][0]["publicationId"]
+assert ig_approve(I2).status_code == 200
+ig_publish_fail.append(instagram.IGError("retry", "network error talking to Instagram: ReadTimeout", unanswered=True))
+run(originals.run_due(factory))
+row = pub_row(I2)
+assert row["status"] == "failed_terminal" and row["upload_state"] == "publishing" and "may be live" in row["error"] and len(ig_posts) == 1, row
+run(originals.run_due(factory))
+assert len(ig_posts) == 1 and pub_row(I2)["status"] == "failed_terminal"
+# a run that died inside media_publish (row left 'uploading'/'publishing') stops too, before the claim could clear the marker
+run(library._exec("UPDATE original_publications SET status = 'uploading' WHERE id = ?", (I2,)))
+n = len(ig_calls)
+run(originals.run_due(factory))
+assert pub_row(I2)["status"] == "failed_terminal" and len(ig_calls) == n  # no Graph call at all
+# a token for another account pasted while Meta was processing: not posted, back to a person
+assert ig_edit(I2, title="Second").status_code == 200 and pub_row(I2)["upload_state"] == "" and ig_approve(I2).status_code == 200
+def other_account():  # runs inside prepare (a worker thread), so a plain sqlite3 write
+    import sqlite3
+    with sqlite3.connect(database.DB_PATH) as c:
+        c.execute("UPDATE destinations SET ig_user_id = '9999' WHERE id = ?", (IG,))
+
+
+ig_on_media.append(other_account)
+run(originals.run_due(factory))
+row = pub_row(I2)
+assert row["status"] == "awaiting_approval" and "account changed" in row["error"] and len(ig_posts) == 1, row
+# the real _call: a timeout may have reached Meta (unanswered), a failed connect never did; the token is never in the error
+import httpx  # noqa: E402
+real_request, instagram.graph_call = httpx.request, None
+try:
+    for exc, want in ((httpx.ReadTimeout("t"), True), (httpx.ConnectError("c"), False), (httpx.ConnectTimeout("c"), False)):
+        def boom(*a, _e=exc, **k):
+            raise _e
+        httpx.request = boom
+        try:
+            instagram._call("POST", "1784/media_publish", "TKN", creation_id="c1")
+            raise AssertionError("no error")
+        except instagram.IGError as e:
+            assert e.unanswered is want and e.kind == "retry" and "TKN" not in str(e), (exc, e.unanswered)
+finally:
+    httpx.request, instagram.graph_call = real_request, fake_graph
+e = instagram._classify(400, {"code": 190, "message": "Cannot parse access token SECRET123"}, "SECRET123")
+assert e.kind == "reconnect" and "Cannot parse access token" in str(e) and "SECRET123" not in str(e), str(e)  # Meta's reason, never the token
+
+# --- Threads destinations: the same path through graph.threads.net, a 500-character post with one topic hashtag
+th_posts = []
+
+
+def fake_threads(method, path, token, params):
+    assert token == "THR"
+    ig_calls.append((method, path, params))
+    if path == "me":
+        return {"id": "2001", "username": "gg.threads"}
+    if path == "2001/threads_publishing_limit":
+        return {"data": [{"quota_usage": 0}]}
+    if path == "2001/threads":
+        assert params["media_type"] == "VIDEO", params
+        return {"id": f"t{len(ig_calls)}"}
+    if path == "2001/threads_publish":
+        if ig_publish_fail:
+            raise ig_publish_fail.pop(0)
+        th_posts.append(params["creation_id"])
+        return {"id": "th" + params["creation_id"]}
+    if params.get("fields") == "status,error_message":
+        return {"status": "FINISHED"}
+    if params.get("fields") == "permalink":
+        return {"permalink": f"https://www.threads.net/@gg.threads/post/{path}"}
+    raise AssertionError((method, path, params))
+
+
+instagram.graph_call = fake_threads
+TH = run(library.api_create_destination(library.DestinationIn(name="Golden Geeks Threads", platform="threads")))["id"]
+assert client.put(f"/api/destinations/{TH}/originals", json={"allow_original": True, "monetised": False}, headers=browser).status_code == 200
+assert client.post(f"/api/instagram/{TH}/token", json={"access_token": "THR"}, headers=browser).status_code == 200
+V7, V7SHA = write("thread.mp4", os.urandom(100_000))
+T1 = post(manifest(path=V7, sha=V7SHA, targets=[{"destinationId": TH, "privacy": "public", "publishAt": None}])).json()["publications"][0]["publicationId"]
+assert pub_row(T1)["platform"] == "threads"
+assert ig_edit(T1, hashtags=["#Shorts", "#AI", "#Agents"], caption="x" * 500).status_code == 200
+r = ig_approve(T1)
+assert r.status_code == 400 and "Threads allows 500" in r.text, r.text  # refused, never cut
+assert ig_edit(T1, hashtags=["#Shorts", "#AI", "#Agents"]).status_code == 200 and ig_approve(T1).status_code == 200
+it = next(x for x in client.get("/api/originals", headers=cookie).json() if x["id"] == T1)
+assert it["instagram_caption"] == f"agents != factory\n\n#AI\n\n{ATTRIB}" and it["ig_username"] == "gg.threads", it  # one topic tag
+ig_publish_fail.append(instagram.IGError("retry", "Threads server error (2): try later"))
+run(originals.run_due(factory))
+assert pub_row(T1)["status"] == "failed_retryable" and not th_posts
+run(library._exec("UPDATE original_publications SET next_attempt_at = NULL WHERE id = ?", (T1,)))
+run(originals.run_due(factory))
+run(originals.run_due(factory))
+row = pub_row(T1)
+assert row["status"] == "published" and len(th_posts) == 1 and row["url"].startswith("https://www.threads.net/"), row
+assert [p for m_, path, p in ig_calls if path == "2001/threads"][-1]["text"] == it["instagram_caption"]  # what was shown is what was sent
+V8, V8SHA = write("thread2.mp4", os.urandom(100_000))
+T2 = post(manifest(path=V8, sha=V8SHA, targets=[{"destinationId": TH, "privacy": "public", "publishAt": None}])).json()["publications"][0]["publicationId"]
+assert ig_approve(T2).status_code == 200
+ig_publish_fail.append(instagram.IGError("retry", "network error talking to Threads: ReadTimeout", unanswered=True))
+run(originals.run_due(factory))
+run(originals.run_due(factory))
+row = pub_row(T2)
+assert row["status"] == "failed_terminal" and row["upload_state"] == "publishing" and len(th_posts) == 1, row
+instagram.graph_call = fake_graph
+
 # --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
 import inspect  # noqa: E402
 assert "originals.start()" in inspect.getsource(api.on_startup) and "create_task" not in inspect.getsource(originals.init_schema)

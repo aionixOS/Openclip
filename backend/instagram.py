@@ -1,0 +1,415 @@
+"""
+instagram.py — Reels to Instagram professional accounts (Instagram API: Instagram Login tokens on graph.instagram.com,
+Unified login / system-user tokens on graph.facebook.com; Connect works out which).
+
+Every Instagram account is its own destination (platform 'instagram') with its own token, so several accounts can be
+managed side by side. The token comes from Meta's App Dashboard (Instagram > API setup > Generate token) and is pasted
+on the Destinations page; it is refreshed here before its 60 days run out.
+
+Instagram Login can't take a file upload: Meta fetches the video from a public URL. So each post briefly serves ONE file
+from a throwaway local server (random path, nothing else on it) through a cloudflared quick tunnel, and both are closed
+as soon as Meta has processed the video. The OpenClip backend itself is never exposed.
+
+What the API can't do (Meta's docs, Nov 2026): schedule a post (so Reels publish at slot time and the Mac must be awake),
+delete or hide a post (so a published Reel can only be removed in the Instagram app), and set the Paid partnership label
+(campaign Reels carry '#Ad' on screen and at the top of the caption instead).
+
+Threads destinations (platform 'threads') post the same way through graph.threads.net with a Threads user token: the
+token file, the account columns (ig_user_id, ig_username) and the Connect route are shared; `base == THREADS` switches
+the endpoint names and limits.
+"""
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
+
+import httpx  # type: ignore
+from fastapi import APIRouter, HTTPException  # type: ignore
+from pydantic import BaseModel, Field  # type: ignore
+
+import library  # type: ignore
+import publisher  # type: ignore
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+GRAPH = "https://graph.instagram.com/v27.0"
+FB_GRAPH = "https://graph.facebook.com/v27.0"  # Unified login tokens
+THREADS = "https://graph.threads.net/v1.0"  # Threads destinations: same two-step video post, own token and endpoint names
+POLL = 30            # seconds between container status checks
+PROCESS_LIMIT = 15 * 60
+REFRESH_AFTER = timedelta(days=7)   # Meta allows a refresh once a token is 24h old; refresh weekly, well before 60 days
+CLOUDFLARED = shutil.which("cloudflared") or "/opt/homebrew/bin/cloudflared"
+graph_call = None    # tests inject a fake: graph_call(method, path, token, params) -> dict
+serve_override = None  # tests inject a fake context manager: serve_override(path) -> public url
+
+
+class IGError(Exception):
+    """kind is what publisher.classify_error expects: retry | wait | reconnect | fatal.
+    unanswered: the request may have reached Meta but no reply came back (it may have taken effect)."""
+    def __init__(self, kind: str, msg: str, unanswered: bool = False):
+        super().__init__(msg)
+        self.kind = kind
+        self.unanswered = unanswered
+
+
+def token_path(dest_id: str) -> str:
+    return os.path.join(publisher.SECRETS, f"ig-{dest_id}.json")
+
+
+def _save_token(dest_id: str, data: dict) -> None:
+    os.makedirs(publisher.SECRETS, mode=0o700, exist_ok=True)
+    path = token_path(dest_id)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(path + ".tmp", path)
+
+
+def matches(tok: Optional[dict], platform: str) -> bool:
+    """The saved token is for the destination's platform: the token picks the endpoints, and a destination's platform can
+    be edited, so an Instagram token left on a destination switched to Threads must never post a Reel."""
+    return bool(tok) and (tok.get("graph", GRAPH) == THREADS) == (platform == "threads")
+
+
+def _load_token(dest_id: str) -> Optional[dict]:
+    try:
+        return json.load(open(token_path(dest_id)))
+    except (OSError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Graph API
+# ---------------------------------------------------------------------------
+
+def name_of(base: str) -> str:
+    return "Threads" if base == THREADS else "Instagram"
+
+
+def _classify(status: int, err: dict, token: str = "", name: str = "Instagram") -> IGError:
+    code, msg = err.get("code"), (err.get("error_user_msg") or err.get("message") or "")
+    msg = (msg.replace(token, "<token>") if token else msg)[:200]  # Meta's reason, never the token itself
+    if code == 190 or status == 401:
+        return IGError("reconnect", f"{name} rejected the token ({msg or code or status}): paste a new one for this destination on the Destinations page")
+    if code in (4, 9, 17, 32, 613) or status == 429:
+        return IGError("wait", f"{name} limit reached ({code}): {msg}")
+    if code in (1, 2) or status >= 500:
+        return IGError("retry", f"{name} server error ({code or status}): {msg}")
+    return IGError("fatal", f"{name} refused the request ({code or status}): {msg}")
+
+
+def _call(method: str, path: str, token: str, base: str = GRAPH, **params) -> dict:
+    """One Graph call. The token travels as a parameter and is never logged or put in an error message."""
+    if graph_call:
+        return graph_call(method, path, token, params)
+    try:
+        r = httpx.request(method, path if path.startswith("https://") else f"{base}/{path}", params={**params, "access_token": token}, timeout=60)
+    except httpx.TransportError as e:
+        raise IGError("retry", f"network error talking to {name_of(base)}: {type(e).__name__}",
+                      unanswered=not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)))  # a failed connect never sent anything
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code >= 400 or "error" in data:
+        raise _classify(r.status_code, data.get("error") or {}, token, name_of(base))
+    return data
+
+
+# ---------------------------------------------------------------------------
+# One file, briefly public
+# ---------------------------------------------------------------------------
+
+def _file_server(path: str) -> tuple[ThreadingHTTPServer, str]:
+    """A localhost server that answers exactly one random path with exactly one file, and 404 to everything else."""
+    name = f"/{secrets.token_urlsafe(24)}.mp4"
+
+    class One(BaseHTTPRequestHandler):
+        def _send(self, body: bool) -> None:
+            if self.path.split("?")[0] != name:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(os.path.getsize(path)))
+            self.end_headers()
+            if body:
+                with open(path, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile)
+
+        def do_GET(self):
+            self._send(True)
+
+        def do_HEAD(self):
+            self._send(False)
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), One)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, name
+
+
+def _tunnel(port: int) -> tuple[subprocess.Popen, str]:
+    """A cloudflared quick tunnel (no account, random hostname) to one local port."""
+    p = subprocess.Popen([CLOUDFLARED, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    found: list[str] = []
+    ready = threading.Event()
+
+    def drain():  # keep reading so the pipe never fills; remember the hostname and when the edge is connected
+        for line in p.stderr:
+            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+            if m and not found:
+                found.append(m.group(0))
+            if "Registered tunnel connection" in line:
+                ready.set()
+    threading.Thread(target=drain, daemon=True).start()
+    if not ready.wait(60) or not found:
+        p.terminate()
+        raise IGError("retry", "couldn't open the cloudflared tunnel Instagram fetches the video through")
+    time.sleep(8)  # the new hostname needs a moment in DNS; asking too early caches "not found" on this Mac
+    return p, found[0]
+
+
+@contextmanager
+def serve(path: str):
+    """Yield a public URL for this one file; close the tunnel and the server on the way out, whatever happens."""
+    if serve_override:
+        with serve_override(path) as url:
+            yield url
+        return
+    srv, name = _file_server(path)
+    tun = None
+    try:
+        tun, base = _tunnel(srv.server_address[1])
+        url = base + name
+        for _ in range(30):  # a fresh quick-tunnel hostname takes a few seconds to resolve
+            try:
+                if httpx.head(url, timeout=10).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(2)
+        else:
+            raise IGError("retry", "the tunnel opened but the video wasn't reachable through it")
+        yield url
+    finally:
+        if tun:
+            tun.terminate()
+            try:
+                tun.wait(10)
+            except subprocess.TimeoutExpired:
+                tun.kill()
+        srv.shutdown()
+        srv.server_close()
+
+
+# ---------------------------------------------------------------------------
+# Posting
+# ---------------------------------------------------------------------------
+
+def caption(clip: dict, paid: bool) -> str:
+    tags = clip.get("hashtags") or []
+    tags = json.loads(tags) if isinstance(tags, str) else tags
+    tags = [t for t in tags if t.lower() != "#shorts"][:25]  # Instagram allows 30; #Shorts means nothing there
+    parts = ([publisher.DISCLOSURE] if paid else []) + [clip.get("title") or "", clip.get("description") or "", " ".join(tags)]
+    return "\n\n".join(p for p in parts if p)[:2200]
+
+
+def threads_text(clip: dict, paid: bool) -> str:
+    """A clip's Threads post text: at most 500 characters, and only the first hashtag becomes the post's topic."""
+    tags = clip.get("hashtags") or []
+    tags = json.loads(tags) if isinstance(tags, str) else tags
+    tag = next((t for t in tags if t.lower() != "#shorts"), "")
+    head = ([publisher.DISCLOSURE] if paid else []) + [(clip.get("title") or "").strip()]
+    desc, room = (clip.get("description") or "").strip(), 500 - len("\n\n".join(head + [tag])) - 4
+    if len(desc) > room:  # the description gives way; #Ad, the title and the topic tag stay whole
+        desc = desc[:max(room - 1, 0)].rsplit(" ", 1)[0].rstrip() + "…" if room > 1 else ""
+    return "\n\n".join(x for x in head + [desc, tag] if x)[:500]  # [:500]: a title alone can't break the limit
+
+
+def prepare(token: str, user_id: str, path: str, text: str, base: str = GRAPH) -> str:
+    """Hand Meta the video and wait until it's processed. Nothing is public yet, so a failure here is safe to retry."""
+    th = base == THREADS
+    with serve(path) as url:
+        if th:
+            cid = _call("POST", f"{user_id}/threads", token, base, media_type="VIDEO", video_url=url, text=text)["id"]
+        else:
+            cid = _call("POST", f"{user_id}/media", token, base, media_type="REELS", video_url=url, caption=text, share_to_feed="true")["id"]
+        deadline = time.time() + PROCESS_LIMIT
+        while True:
+            st = _call("GET", cid, token, base, fields="status,error_message" if th else "status_code,status")
+            code = st.get("status" if th else "status_code")
+            if code == "FINISHED":
+                return cid
+            if code in ("ERROR", "EXPIRED"):  # Threads puts the reason in error_message, Instagram in status
+                raise IGError("fatal", f"{name_of(base)} couldn't process the video: {st.get('error_message') or st.get('status') or code}")
+            if time.time() > deadline:
+                raise IGError("retry", f"{name_of(base)} took over 15 minutes to process the video")
+            time.sleep(POLL)
+
+
+def publish(token: str, user_id: str, cid: str, base: str = GRAPH) -> tuple[str, str]:
+    mid = _call("POST", f"{user_id}/{'threads_publish' if base == THREADS else 'media_publish'}", token, base, creation_id=cid)["id"]
+    try:
+        link = _call("GET", mid, token, base, fields="permalink").get("permalink") or ""
+    except IGError:
+        link = ""  # it's posted; the link is a nicety
+    return mid, link
+
+
+async def upload_one(pb: dict) -> None:
+    clip = await library.get_library_clip(pb["clip_id"])
+    if not pb.get("approved_at"):
+        return
+    if clip["review_status"] != "ready" or library.approval_problems(clip):  # re-check at the last moment
+        await library._exec("UPDATE publications SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                            ("no longer passes approval: " + "; ".join(library.approval_problems(clip) or ["not approved"]), library.now(), pb["id"]))
+        return
+    platform = pb.get("platform") or "instagram"
+    name = library.PLATFORM_NAMES[platform]
+    ok, why = library.source_rights_ok(clip, platform)
+    if not ok:
+        await library._exec("UPDATE publications SET status = 'not_uploaded', scheduled_at = NULL, error = ?, updated_at = ? WHERE id = ?",
+                            (why, library.now(), pb["id"]))
+        return
+    if pb.get("upload_state") == "publishing":  # an earlier attempt died while posting: it may be live, never post twice
+        await library._exec("UPDATE publications SET status = 'failed', upload_state = '', error = ?, updated_at = ? WHERE id = ?",
+                            (f"an earlier attempt may have posted this: check the {name} account, then retry from the clip if it isn't there",
+                             library.now(), pb["id"]))
+        return
+    tok = _load_token(pb["destination_id"])
+    if not tok:
+        return
+    if not matches(tok, platform):
+        await publisher._fail_or_retry(pb, IGError("reconnect", f"the saved token is for another platform: connect {name} again on the Channels page"))
+        return
+    paid = library.campaign_terms(clip, platform) is not None
+    path = await asyncio.to_thread(publisher.disclosed_copy, clip["abs_path"], clip["id"]) if paid else clip["abs_path"]
+    text = threads_text(clip, paid) if platform == "threads" else caption(clip, paid)
+    try:
+        cid = await asyncio.to_thread(prepare, tok["access_token"], tok["user_id"], path, text, tok.get("graph", GRAPH))
+    except Exception as e:
+        await publisher._fail_or_retry(pb, e)
+        return
+    finally:
+        if paid and os.path.exists(path):
+            os.remove(path)
+    await library._exec("UPDATE publications SET upload_state = 'publishing', updated_at = ? WHERE id = ?", (library.now(), pb["id"]))
+    try:
+        mid, link = await asyncio.to_thread(publish, tok["access_token"], tok["user_id"], cid, tok.get("graph", GRAPH))
+    except Exception as e:
+        if isinstance(e, IGError) and not e.unanswered:  # Instagram answered with an error: it didn't post
+            await library._exec("UPDATE publications SET upload_state = '' WHERE id = ?", (pb["id"],))
+            await publisher._fail_or_retry(pb, e)
+            return
+        # no answer: it may have posted, so stop here (upload_state stays 'publishing')
+        await library._exec("UPDATE publications SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                            (f"lost contact while posting ({type(e).__name__}): check the {name} account before retrying", library.now(), pb["id"]))
+        return
+    await library._exec(
+        """UPDATE publications SET platform_video_id = ?, url = ?, upload_date = ?, status = 'published', upload_state = 'done',
+           error = NULL, next_attempt_at = NULL, approved_at = NULL, updated_at = ? WHERE id = ?""",
+        (mid, link, library.now()[:10], library.now(), pb["id"]))
+    logger.info("Posted clip %s to %s as %s media %s", clip["id"], pb["destination_name"], name, mid)
+    publisher.go_live_alert(clip, mid, datetime.now(), url=link or f"{platform} media {mid}", platform=platform)
+
+
+async def refresh_tokens() -> None:
+    for d in await library._rows("SELECT id, name FROM destinations WHERE platform IN ('instagram', 'threads')"):
+        tok = _load_token(d["id"])
+        host = tok and tok.get("graph", GRAPH)
+        if host not in (GRAPH, THREADS) or datetime.now() - datetime.fromisoformat(tok["refreshed_at"]) < REFRESH_AFTER:
+            continue  # no token, or a Unified login (system-user) token, which doesn't expire this way
+        url, grant = (("https://graph.threads.net/refresh_access_token", "th_refresh_token") if host == THREADS
+                      else ("https://graph.instagram.com/refresh_access_token", "ig_refresh_token"))
+        try:
+            new = await asyncio.to_thread(_call, "GET", url, tok["access_token"], host, grant_type=grant)
+            _save_token(d["id"], {**tok, "access_token": new["access_token"], "refreshed_at": datetime.now().isoformat(timespec="seconds")})
+            logger.info("Refreshed the %s token for %s", name_of(host), d["name"])
+        except IGError as e:
+            logger.warning("%s token refresh failed for %s: %s", name_of(host), d["name"], e)
+
+
+async def tick() -> None:
+    """Post every approved Reel or Threads video whose slot has come (the APIs can't schedule, so it posts at slot time)."""
+    await refresh_tokens()
+    rows = await library._rows(
+        """SELECT pb.*, d.timezone, d.name AS destination_name, d.platform FROM publications pb
+           JOIN destinations d ON d.id = pb.destination_id JOIN clips c ON c.id = pb.clip_id
+           WHERE d.platform IN ('instagram', 'threads') AND pb.status = 'scheduled' AND pb.platform_video_id = '' AND c.review_status = 'ready'
+             AND pb.approved_at IS NOT NULL AND pb.scheduled_at IS NOT NULL AND (pb.next_attempt_at IS NULL OR pb.next_attempt_at <= ?)
+           ORDER BY pb.scheduled_at""", (library.now(),))
+    for pb in rows:
+        if pb["scheduled_at"] <= library.local_now(pb["timezone"] or library.LOCAL_TZ).strftime("%Y-%m-%d %H:%M"):
+            await upload_one(pb)
+
+
+# ---------------------------------------------------------------------------
+# Connecting an account (a person pastes the token; agents can't)
+# ---------------------------------------------------------------------------
+
+class TokenIn(BaseModel):
+    access_token: str
+    ig_user_id: Optional[str] = Field(None, pattern=r"^\d+$")  # digits only: _call treats an https:// path as a URL
+
+
+@router.post("/api/instagram/{dest_id}/token")
+async def api_connect(dest_id: str, body: TokenIn):
+    d = await library._rows("SELECT id, platform FROM destinations WHERE id = ?", (dest_id,))
+    if not d or d[0]["platform"] not in ("instagram", "threads"):
+        raise HTTPException(404, "No Instagram or Threads destination with that id")
+    token, label = body.access_token.strip(), library.PLATFORM_NAMES[d[0]["platform"]]
+    try:
+        graph, uid, name = await asyncio.to_thread(_identify_threads if d[0]["platform"] == "threads" else _identify, token, body.ig_user_id)
+    except IGError as e:
+        logger.warning("%s Connect refused a token: %s", label, e)
+        raise HTTPException(400, f"{label} didn't accept that token: {e}")
+    _save_token(dest_id, {"access_token": token, "user_id": uid, "graph": graph, "refreshed_at": datetime.now().isoformat(timespec="seconds")})
+    await library._exec("UPDATE destinations SET ig_user_id = ?, ig_username = ? WHERE id = ?", (uid, name, dest_id))
+    return {"connected": True, "username": name}
+
+
+def _identify(token: str, ig_id: Optional[str] = None) -> tuple[str, str, Optional[str]]:
+    """(host, Instagram account id, username) for a pasted token. An Instagram Login token answers /me on
+    graph.instagram.com. A Unified login (system-user) token can't name its own account there or through
+    debug_token, so it needs the account id from the Meta dashboard, checked here by reading that account."""
+    try:
+        me = _call("GET", "me", token, fields="user_id,username")
+        return GRAPH, me["user_id"], me.get("username")
+    except IGError as first:
+        if not ig_id:
+            raise IGError(first.kind, f"{first}. For a Unified login token, also paste the Instagram account ID from the Meta dashboard")
+    acct = _call("GET", ig_id, token, FB_GRAPH, fields="id,username")
+    if acct.get("id") != ig_id or not acct.get("username"):  # a 200 can be an empty {}: that isn't access
+        raise IGError("fatal", f"the token can't read Instagram account {ig_id}")
+    _call("GET", f"{ig_id}/content_publishing_limit", token, FB_GRAPH)  # needs instagram_content_publish
+    return FB_GRAPH, ig_id, acct["username"]
+
+
+def _identify_threads(token: str, _ig_id: Optional[str] = None) -> tuple[str, str, Optional[str]]:
+    """A Threads user token names its own profile; reading the post quota proves threads_content_publish."""
+    me = _call("GET", "me", token, THREADS, fields="id,username")
+    _call("GET", f"{me['id']}/threads_publishing_limit", token, THREADS, fields="quota_usage")
+    return THREADS, me["id"], me.get("username")
+
+
+@router.delete("/api/instagram/{dest_id}/token")
+async def api_disconnect(dest_id: str):
+    if os.path.exists(token_path(dest_id)):
+        os.remove(token_path(dest_id))
+    await library._exec("UPDATE destinations SET ig_user_id = NULL, ig_username = NULL WHERE id = ?", (dest_id,))
+    return {"connected": False}

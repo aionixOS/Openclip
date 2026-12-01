@@ -104,6 +104,8 @@ export interface Destination {
     strategy: string;
     timezone: string;
     yt_channel_title: string | null;
+    platform: "youtube" | "instagram" | "threads";
+    ig_username: string | null; // the connected Instagram or Threads account (Meta destinations)
     allow_original: number; // Creative Studio originals may be uploaded here (0/1, set by a person)
     monetised: number;      // refuses originals not cleared for commercial use (0/1)
 }
@@ -223,8 +225,11 @@ export const setRights = (id: string, usage_rights: UsageRights, evidence: strin
     req<Channel>(`/api/channels/${id}/rights`, json("PUT", { usage_rights, evidence, campaign }));
 
 export const listDestinations = () => req<Destination[]>(`/api/destinations`);
-export const createDestination = (name: string, url = "", slots = "12:00,18:00") => req<Destination>(`/api/destinations`, json("POST", { name, url, slots }));
-export const updateDestination = (d: Destination) => req<Destination>(`/api/destinations/${d.id}`, json("PUT", { name: d.name, url: d.url, slots: d.slots, strategy: d.strategy, timezone: d.timezone }));
+export const createDestination = (name: string, url = "", slots = "12:00,18:00", platform: Destination["platform"] = "youtube") => req<Destination>(`/api/destinations`, json("POST", { name, url, slots, platform }));
+export const updateDestination = (d: Destination) => req<Destination>(`/api/destinations/${d.id}`, json("PUT", { name: d.name, url: d.url, slots: d.slots, strategy: d.strategy, timezone: d.timezone, platform: d.platform }));
+// Instagram: the token from Meta's App Dashboard is pasted here by a person; it never comes back to the browser
+export const connectInstagram = (destId: string, access_token: string, ig_user_id?: string) => req<{ connected: boolean; username: string }>(`/api/instagram/${destId}/token`, json("POST", { access_token, ig_user_id: ig_user_id || undefined }));
+export const disconnectInstagram = (destId: string) => req<{ connected: boolean }>(`/api/instagram/${destId}/token`, { method: "DELETE" });
 export const listStrategies = () => req<StrategyInfo[]>(`/api/strategies`);
 export const getPublisherStatus = () => req<PublisherStatus>(`/api/publisher/status`);
 export const connectUrl = (destId: string) => `${getApiBaseUrl()}/api/destinations/${destId}/connect`;

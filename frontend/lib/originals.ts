@@ -30,6 +30,7 @@ export interface OriginalPublication {
     destination_id: string;
     destination_name: string | null;
     yt_channel_title: string | null;
+    ig_username: string | null;
     platform: string;
     status: OriginalStatus;
     title: string;
@@ -52,6 +53,7 @@ export interface OriginalPublication {
     rights: Rights;
     file: { durationS: number; width: number; height: number; bytes: number };
     youtube_description: string;
+    instagram_caption: string | null;
     problems: string[];
     updated_at: string;
 }

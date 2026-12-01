@@ -58,6 +58,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
         try { await fn(); onChanged(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
     };
     const r = p.rights;
+    const meta = p.platform === "threads" ? "Threads" : "Instagram"; // name for non-YouTube rows
     const portrait = p.file && p.file.height > p.file.width;
 
     return (
@@ -101,7 +102,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                 <div className="flex flex-wrap items-center gap-2">
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[p.status].chip}`}>{STATUS[p.status].label}</span>
                     <span className="text-sm text-white">{p.destination_name ?? "deleted channel"}</span>
-                    <span className="text-xs text-slate-500">YouTube: {p.yt_channel_title ?? "not connected"}</span>
+                    <span className="text-xs text-slate-500">{p.platform !== "youtube" ? `${meta}: ${p.ig_username ? "@" + p.ig_username : "not connected"}` : `YouTube: ${p.yt_channel_title ?? "not connected"}`}</span>
                     {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-300 hover:underline">Open <ExternalLink className="h-3 w-3" /></a>}
                 </div>
                 {p.hook && <p className="text-xs text-slate-500">Hook: {p.hook}</p>}
@@ -131,8 +132,8 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                 </fieldset>
 
                 <details className="text-xs text-slate-400">
-                    <summary className="cursor-pointer">Description as it will be sent to YouTube</summary>
-                    <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-black/30 p-3 font-mono text-[11px] text-slate-200">{p.youtube_description}</pre>
+                    <summary className="cursor-pointer">{p.platform !== "youtube" ? `Caption as it will be posted to ${meta}` : "Description as it will be sent to YouTube"}</summary>
+                    <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-black/30 p-3 font-mono text-[11px] text-slate-200">{p.instagram_caption ?? p.youtube_description}</pre>
                 </details>
 
                 <div className="flex flex-wrap items-center gap-3">

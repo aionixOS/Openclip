@@ -150,10 +150,11 @@ async def check_targets(targets: list[dict], rights: dict) -> None:
 async def add_publications(asset_id: str, targets: list[dict], copy: dict) -> None:
     ts = library.now()
     for t in targets:
+        platform = (await library._rows("SELECT platform FROM destinations WHERE id = ?", (t["destinationId"],)))[0]["platform"]  # check_targets: it exists
         await library._exec(
             """INSERT INTO original_publications (id, asset_id, destination_id, platform, title, description, caption, hashtags, tags,
                privacy, publish_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (str(uuid.uuid4()), asset_id, t["destinationId"], originals.PLATFORM, copy["title"], copy.get("description", ""),
+            (str(uuid.uuid4()), asset_id, t["destinationId"], platform, copy["title"], copy.get("description", ""),
              copy.get("caption", ""), json.dumps(copy.get("hashtags", [])), json.dumps(copy.get("tags", [])), t["privacy"],
              originals.to_utc(t.get("publishAt")), ts, ts))
 
