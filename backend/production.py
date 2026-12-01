@@ -121,7 +121,11 @@ def list_channel_videos(channel_url: str, limit: int = 30) -> list[dict]:
 
 def current_live(channel_url: str) -> Optional[dict]:
     base = re.sub(r"/(featured|videos|streams|shorts)/?$", "", channel_url.rstrip("/"))
-    line = _ytdlp("--print", "%(id)s\t%(live_status)s\t%(title)s", f"{base}/live", timeout=60).strip().splitlines()
+    try:
+        line = _ytdlp("--print", "%(id)s\t%(live_status)s\t%(title)s", f"{base}/live", timeout=60).strip().splitlines()
+    except subprocess.TimeoutExpired:  # YouTube occasionally stalls this (it normally answers in ~10s): the next poll asks again
+        logger.warning("Live check timed out for %s; trying again next poll", base)
+        return None
     if not line:
         return None
     vid, status, title = (line[0].split("\t", 2) + ["", ""])[:3]

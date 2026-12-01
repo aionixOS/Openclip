@@ -1,6 +1,7 @@
 """Expressive effects and live-capture windows. Run: .venv/bin/python test_effects.py"""
 import asyncio
 import os
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta
@@ -42,6 +43,12 @@ keep = [(0.0, 5.0), (6.0, 12.0)]
 fr = [{"t": 8.0, "d": 0.5}]
 assert render.pieces_of(keep, fr) == [("range", 0.0, 5.0), ("range", 6.0, 8.0), ("freeze", 8.0, 0.5), ("range", 8.0, 12.0)]
 assert render.shift_for_freezes(3.0, keep, fr) == 3.0 and render.shift_for_freezes(9.0, keep, fr) == 9.5
+
+# --- a stalled live check counts as "not live this poll" instead of failing the watcher
+real_ytdlp = production._ytdlp
+production._ytdlp = lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("yt-dlp", 60))
+assert production.current_live("https://www.youtube.com/channel/UCx") is None
+production._ytdlp = real_ytdlp
 
 # --- live capture: first capture takes live_minutes, later ones only the stretch since, never while one is waiting
 captured = []
