@@ -40,6 +40,7 @@ class Strategy:
     face_open: bool = False       # first 1.2s: the facecam full-screen, then the split (facecam layout only)
     banner: bool = False          # hook stays on screen the whole clip (facecam layout), not just the first 1.5s
     effects: bool = False         # context-aware meme SFX / emoji / zoom / freeze (effects.py), tone-limited per moment type
+    takes_clips: bool = True      # False = the destination never picks or receives routed clips (originals only)
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +153,16 @@ no hype words, no keyword stuffing. Hashtags describe the moment and its game or
     name_streamer=False, approval=chilled_rules, effects=True,
 )
 
-STRATEGIES = {s.key: s for s in (STREAMER, CHILLED)}
+# Golden Geek-style channels publish only Creative Studio originals (originals.py / ingest.py), never clips.
+# Nothing here is used for originals; it only keeps clip jobs and routes away from these destinations, and fails closed if one runs anyway.
+ORIGINALS = Strategy(
+    key="originals", label="Originals only (no clips)", pick_brief="", score_weights={}, min_score=11, max_clips=0,  # 11: no pick passes
+    length=(0, 0), use_reference_length=False, layout="blur_fit", caption_style=None, captions_need_talk=False,
+    burn_hook=False, sfx=False, min_silence=0, use_signals=False, copy_voice=None, name_streamer=False,
+    approval=lambda clip: ["this channel publishes only Creative Studio originals: clips never go here"], takes_clips=False,
+)
+
+STRATEGIES = {s.key: s for s in (STREAMER, CHILLED, ORIGINALS)}
 
 
 def get(key: Optional[str]) -> Strategy:

@@ -171,6 +171,24 @@ async def db_flow():
         raise AssertionError("bad route regex accepted")
     except library.HTTPException as e:
         assert e.status_code == 400
+    # an originals-only channel (Golden Geek) never gets clips: the API refuses the route, and a route left over from before a
+    # strategy switch queues no job (not the unrouted streamer fallback) and routes no clip there
+    import strategies  # noqa: E402
+    assert strategies.select(strategies.ORIGINALS, [{"viral_score": 10}]) == [] and strategies.ORIGINALS.approval({})
+    gg = await library.api_create_destination(library.DestinationIn(name="Golden Geek", strategy="originals"))
+    try:
+        await library.api_set_routes(ch["id"], library.RoutesIn(destination_ids=[b["id"], gg["id"]]))
+        raise AssertionError("route to an originals-only channel accepted")
+    except library.HTTPException as e:
+        assert e.status_code == 400
+    src = await library.api_create_channel(library.ChannelIn(name="GG source", youtube_url="https://www.youtube.com/@ggsource", output_dir=tmp))
+    await library._exec("INSERT INTO routes (channel_id, destination_id, include_filter, exclude_filter) VALUES (?, ?, NULL, '')", (src["id"], gg["id"]))
+    assert await production.channel_strategies(await library.get_channel(src["id"])) == []
+    for strat in ("streamer", "chilled"):
+        pg = os.path.join(tmp, f"gg-{strat}.mp4"); open(pg, "w").close()
+        await library.register_clip(clip_id=f"gg-{strat}", project_id="p1", channel_id=src["id"], abs_path=pg, thumbnail_path=None, start=0, end=60,
+                                    meta=m, reason="", viral_score=8, face_count=1, layout_mode="facecam_stacked", caption_style="viral_word", strategy=strat)
+        assert (await library.get_library_clip(f"gg-{strat}"))["publications"] == []
 
     # a clip whose file is missing can't be approved
     if os.path.exists(p1):

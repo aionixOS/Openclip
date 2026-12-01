@@ -510,9 +510,12 @@ async def api_set_routes(channel_id: str, body: RoutesIn):
     """Which of your upload channels this source feeds. New clips get a publication row per route."""
     if not await get_channel(channel_id):
         raise HTTPException(404, "Channel not found")
-    known = {d["id"] for d in await _rows("SELECT id FROM destinations")}
-    if set(body.destination_ids) - known:
+    known = {d["id"]: d for d in await _rows("SELECT id, name, strategy FROM destinations")}
+    if set(body.destination_ids) - set(known):
         raise HTTPException(400, "Unknown destination")
+    for did in body.destination_ids:
+        if not strategies.get(known[did]["strategy"]).takes_clips:
+            raise HTTPException(400, f"{known[did]['name']} publishes only originals: it can't be a route for clips")
     for f in body.filters.values():
         for rx in (f.include or "", f.exclude):
             try:

@@ -27,6 +27,7 @@ import database  # type: ignore
 import ffbin  # type: ignore
 import library  # type: ignore
 import settings as settings_mod  # type: ignore
+import strategies  # type: ignore
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -168,7 +169,7 @@ async def channel_strategies(channel: dict) -> list[dict]:
                                   WHERE r.channel_id = ? ORDER BY d.strategy DESC""", (channel["id"],))
     out, seen = [], set()
     for r in rows or [{"strategy": "streamer", "include_filter": None, "exclude_filter": ""}]:
-        if r["strategy"] in seen:
+        if r["strategy"] in seen or not strategies.get(r["strategy"]).takes_clips:  # routed only to originals-only channels = no jobs
             continue
         seen.add(r["strategy"])
         inc = channel["title_filter"] if r["include_filter"] is None else r["include_filter"]

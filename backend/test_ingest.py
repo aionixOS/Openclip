@@ -112,7 +112,8 @@ def http_error(code: int, reason: str) -> HttpError:
 async def seed():
     out = {}
     for name in ("Golden Geek", "Monetised Main", "Clips Only"):
-        out[name] = (await library.api_create_destination(library.DestinationIn(name=name)))["id"]
+        # Golden Geek is originals-only, as in production: every ingest/approve/upload check below runs against that strategy
+        out[name] = (await library.api_create_destination(library.DestinationIn(name=name, strategy="originals" if name == "Golden Geek" else "streamer")))["id"]
     return out
 
 
@@ -162,6 +163,7 @@ stored = lambda: sorted(f for f in os.listdir(originals.ORIGINALS_DIR) if not f.
 pub_row = lambda pid: run(library._rows("SELECT * FROM original_publications WHERE id = ?", (pid,)))[0]
 
 # --- destination flags: off by default, set by a person only (the migration enables nothing)
+assert run(library._rows("SELECT strategy FROM destinations WHERE id = ?", (GG,)))[0]["strategy"] == "originals"
 for d in run(library._rows("SELECT * FROM destinations")):
     assert d["allow_original"] == 0 and d["monetised"] == 1, d
 flags = f"/api/destinations/{GG}/originals"
