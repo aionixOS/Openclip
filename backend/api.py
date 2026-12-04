@@ -74,6 +74,7 @@ import render  # type: ignore
 import effects  # type: ignore
 import learning  # type: ignore
 import qa  # type: ignore
+import frames_review  # type: ignore
 import originals  # type: ignore
 import instagram  # type: ignore
 import ingest  # type: ignore
@@ -450,6 +451,8 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
                     pol, hook_burned = {"sfx": r["sfx"], "removed_s": r["removed_s"], "encoder": r["encoder"], "effects": r["effects"]}, bool(burn)
                     try:
                         pol["qa"] = await asyncio.to_thread(qa.check, out, r, r.get("ass_text", ""), lines, recent_fx)
+                        pol["qa"]["findings"] += await asyncio.to_thread(frames_review.qa_findings, out, r.get("ass_text", ""), burn)
+                        pol["qa"]["ok"] = not any(f["level"] == "fail" for f in pol["qa"]["findings"])
                         recent_fx = (recent_fx or set()) | {e["asset"] for e in r["effects"] if e.get("asset")} \
                             | {f"emoji:{e['name']}" for e in r["effects"] if e["type"] == "emoji"}
                     except Exception:
