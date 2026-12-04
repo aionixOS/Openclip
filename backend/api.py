@@ -26,6 +26,7 @@ Architecture notes:
 
 import os
 import re
+import json
 import asyncio
 import shutil
 import logging
@@ -37,6 +38,7 @@ from fastapi import (  # type: ignore
     WebSocket,
     WebSocketDisconnect,
     HTTPException,
+    Request,
     BackgroundTasks,
 )
 from fastapi import Request  # type: ignore
@@ -48,10 +50,14 @@ from dotenv import load_dotenv  # type: ignore
 
 load_dotenv()
 
-import os
-# Ensure ffmpeg is available to all subprocesses (Linux/Replit paths)
-_extra_paths = os.path.join(os.path.dirname(__file__), "bin")
-os.environ["PATH"] = _extra_paths + ":" + os.environ.get("PATH", "")
+import ffbin  # type: ignore
+
+# Make sure ffmpeg is on PATH for libraries that call it by name (e.g. Whisper):
+# the in-app installer's folder first, plus wherever ffbin found ffmpeg.
+_ffmpeg_dirs = [ffbin.LOCAL_FFMPEG_DIR]
+if ffbin.find_ffmpeg():
+    _ffmpeg_dirs.append(ffbin.ffmpeg_dir())
+os.environ["PATH"] = os.pathsep.join(_ffmpeg_dirs + [os.environ.get("PATH", "")])
 
 # Internal modules
 import database  # type: ignore
@@ -62,7 +68,6 @@ import llm  # type: ignore
 import reframer # type: ignore
 import captioner # type: ignore
 import settings as settings_mod  # type: ignore
-import ffbin  # type: ignore
 import library  # type: ignore
 import production  # type: ignore
 import copywriter  # type: ignore
@@ -82,6 +87,7 @@ import json
 import numpy as np
 import uuid
 import subprocess
+import system_setup  # type: ignore
 
 import logging
 
@@ -114,7 +120,7 @@ app.add_middleware(
     allow_origins=security.ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "X-OpenClip-CSRF", "Authorization"],
+    allow_headers=["Content-Type", "X-OpenClip-CSRF", "X-OpenClip-Install", "Authorization"],
 )
 
 # Base directory for all temporary video / clip files
@@ -135,6 +141,13 @@ app.include_router(ingest.router)
 # ---------------------------------------------------------------------------
 
 _ws_connections: dict[str, set[WebSocket]] = {}
+
+# Latest progress per project, sent to a socket as soon as it connects so a
+# page that opens (or reconnects) mid-run doesn't sit on "Connecting...".
+_last_progress: dict[str, dict] = {}
+
+# Projects whose pipeline is running in this process (guards double starts).
+_active_pipelines: set[str] = set()
 
 
 async def qa_recent(strategy: str, n: int = 20) -> set:
@@ -161,6 +174,7 @@ async def _broadcast(project_id: str, stage: str, percent: float, message: str) 
         message:    Human-readable status text.
     """
     payload = {"stage": stage, "percent": percent, "message": message}
+    _last_progress[project_id] = payload
     dead: list[WebSocket] = []
     for ws in _ws_connections.get(project_id, set()):
         try:
@@ -185,7 +199,7 @@ async def on_startup() -> None:
     await originals.init_schema()
     os.makedirs(TMP_DIR, exist_ok=True)
     logger.info("Database initialised, tmp dir ready at %s", TMP_DIR)
-    await production.start(_run_pipeline)
+    await production.start(_run_pipeline)  # re-queues jobs a restart cut off; they resume from their cached steps
     publisher.start()
     originals.start()
 
@@ -212,6 +226,7 @@ class ProjectListItem(BaseModel):
     youtube_url: str
     status: str
     created_at: str
+    error_message: Optional[str] = None
     clip_count: int
 
 
@@ -241,6 +256,7 @@ class ProjectDetailResponse(BaseModel):
     youtube_url: str
     status: str
     created_at: str
+    error_message: Optional[str] = None
     clips: list[ClipResponse] = []
 
 
@@ -254,12 +270,16 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
 
     Steps:
         1. Source: the live capture already recorded, else download with yt-dlp.
-        2. Transcript (YouTube captions → Whisper fallback), cached in the job folder.
+        2. Transcript (YouTube captions → Gemini Live → Whisper), cached in the job folder.
         3. LLM clip picks, cached in the job folder; top N per the channel's setting.
         4. Per pick: reframe, caption, thumbnail, file into the channel's library folder,
            register with complete metadata. Picks already saved are skipped (resume).
         5. Delete the downloaded source once every clip exists (transcript/picks stay cached).
     """
+    if project_id in _active_pipelines:
+        return
+    _active_pipelines.add(project_id)
+
     project_dir = os.path.join(TMP_DIR, project_id)
     clips_dir = os.path.join(project_dir, "clips")
     os.makedirs(clips_dir, exist_ok=True)
@@ -267,7 +287,8 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
     picks_cache = os.path.join(project_dir, "suggestions.json")
 
     async def fail(msg: str) -> None:
-        await library._exec("UPDATE projects SET status = 'error', error = ?, finished_at = ? WHERE id = ?", (msg, library.now(), project_id))
+        await library._exec("UPDATE projects SET status = 'error', error = ?, error_message = ?, finished_at = ? WHERE id = ?",
+                            (msg, msg, library.now(), project_id))  # error_message is what the project page shows
         await _broadcast(project_id, "error", 0, msg)
 
     try:
@@ -298,6 +319,10 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
         await database.update_project_title(project_id, title)
         await _broadcast(project_id, "downloading", 25, "Source ready")
 
+        provider = await settings_mod.get_setting("llm_provider") or "openai"
+        api_key = await settings_mod.get_setting("llm_api_key") or ""
+        model = await settings_mod.get_setting("llm_model") or ""
+
         # ---- STEP 2: Transcript ----
         await database.update_project_status(project_id, "transcribing")
         if not os.path.exists(tx_cache) and job.get("video_id") and job.get("kind") != "live":
@@ -317,7 +342,10 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
             if job.get("kind") == "live":  # captions of a live stream don't match a captured window
                 transcript_segments = await transcriber._get_whisper_transcript(file_path)
             else:
-                transcript_segments = await transcriber.extract_captions(youtube_url, file_path, progress_callback=transcript_progress)
+                transcript_segments = await transcriber.extract_captions(
+                    youtube_url, file_path, progress_callback=transcript_progress,
+                    gemini_api_key=api_key if provider == "gemini" else os.environ.get("GEMINI_API_KEY", ""),
+                    whisper_model=await settings_mod.get_setting("whisper_model") or "base")
             if transcript_segments:
                 json.dump(transcript_segments, open(tx_cache, "w"))
         if not transcript_segments:
@@ -329,10 +357,6 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
         if os.path.exists(picks_cache):
             suggestions = json.load(open(picks_cache))
         else:
-            provider = await settings_mod.get_setting("llm_provider") or "openai"
-            api_key = await settings_mod.get_setting("llm_api_key") or ""
-            model = await settings_mod.get_setting("llm_model") or ""
-
             def analyze_progress(stage: str, percent: float, msg: str):
                 asyncio.run_coroutine_threadsafe(_broadcast(project_id, stage, percent, msg), loop)
 
@@ -346,12 +370,8 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
                     await learning.record_candidates(project_id, strat.key, suggestions)
                     suggestions = [s for s in suggestions if s.get("selected")]
             except Exception as e:
-                msg = str(e).lower()
-                if "401" in msg or "403" in msg:
-                    return await fail("Invalid API key. Check your settings.")
-                if "429" in msg:
-                    return await fail("Rate limit hit. Wait a moment and try again.")
-                return await fail(f"AI Error: {e}")
+                logger.exception("LLM step failed for %s", project_id)
+                return await fail(f"AI step failed: {llm.friendly_error(e)}")
             limit = (strat.max_clips or (channel["clips_per_video"] if channel else len(suggestions)))
             suggestions = sorted(sorted(suggestions, key=lambda s: -s.get("viral_score", 0))[:limit], key=lambda s: s["start"])
             json.dump(suggestions, open(picks_cache, "w"))
@@ -507,6 +527,8 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
             f.write(traceback.format_exc())
         logger.exception("Pipeline failed for project %s", project_id)
         await fail(f"Pipeline error: {exc}")
+    finally:
+        _active_pipelines.discard(project_id)
 
 
 # ---------------------------------------------------------------------------
@@ -587,6 +609,7 @@ async def delete_project(project_id: str):
 
     await library._exec("DELETE FROM publications WHERE clip_id IN (SELECT id FROM clips WHERE project_id = ?)", (project_id,))
     await database.delete_project(project_id)
+    _last_progress.pop(project_id, None)
 
     # Clean up files on disk
     project_dir = os.path.join(TMP_DIR, project_id)
@@ -594,6 +617,55 @@ async def delete_project(project_id: str):
         shutil.rmtree(project_dir, ignore_errors=True)
 
     return {"success": True}
+
+
+@app.post("/api/projects/{project_id}/retry", status_code=202)
+async def retry_project(project_id: str):
+    """
+    Re-queue a failed project on production's queue. Finished steps (source,
+    transcript, clip picks, clips already made) are reused, so it picks up
+    where it stopped.
+    """
+    await production.api_retry(project_id)
+    _last_progress.pop(project_id, None)
+    return {"project_id": project_id, "status": "queued"}
+
+
+# ---------------------------------------------------------------------------
+# REST routes — System requirements (FFmpeg, yt-dlp, Python packages)
+# ---------------------------------------------------------------------------
+
+_LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
+
+
+@app.get("/api/health")
+async def health():
+    """Which system requirements are installed, plus any running install job."""
+    status = await asyncio.to_thread(system_setup.check_status)
+    return {**status, "install": system_setup.get_job()}
+
+
+@app.post("/api/system/install", status_code=202)
+async def install_requirements(request: Request):
+    """
+    Install every missing requirement in the background. Poll
+    ``GET /api/system/install`` for progress.
+
+    Only the local OpenClip UI may call this: the request must come from a
+    localhost origin and carry the ``X-OpenClip-Install`` header (a custom
+    header forces a CORS preflight, so other websites can't trigger it).
+    """
+    origin = request.headers.get("origin", "")
+    if not _LOCAL_ORIGIN.match(origin) or request.headers.get("x-openclip-install") != "1":
+        raise HTTPException(status_code=403, detail="Installs can only be started from the local OpenClip app")
+    started, job = system_setup.start_install()
+    return {"started": started, "install": job}
+
+
+@app.get("/api/system/install")
+async def install_progress():
+    """Progress of the current (or last) install job."""
+    return system_setup.get_job()
 
 
 @app.get("/api/caption-styles")
@@ -688,6 +760,8 @@ async def websocket_progress(websocket: WebSocket, project_id: str):
     _ws_connections[project_id].add(websocket)
 
     try:
+        if project_id in _last_progress:
+            await websocket.send_json(_last_progress[project_id])
         # Stay alive — wait for the client to close or send pings
         while True:
             await websocket.receive_text()

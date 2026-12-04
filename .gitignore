@@ -79,3 +79,6 @@ secrets/
 /assets/emoji/
 /assets/reactions/*
 !/assets/reactions/manifest.json
+
+# Private dev notes
+Devlog.md

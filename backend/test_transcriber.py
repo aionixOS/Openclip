@@ -25,8 +25,8 @@ tmp = tempfile.mkdtemp()
 calls = []
 
 
-async def fake_openai(path):
-    calls.append(path)
+async def fake_openai(path, whisper_model="base"):
+    calls.append((path, whisper_model))
     return [{"start": 0.0, "end": 1.0, "text": "fallback"}]
 
 transcriber._get_openai_whisper_transcript = fake_openai
@@ -80,4 +80,12 @@ assert asyncio.run(transcriber._get_whisper_transcript(clip)) == [{"start": 0.25
 # openai mode never touches whisper.cpp
 transcriber.TRANSCRIBER = "openai"
 assert asyncio.run(transcriber._get_whisper_transcript(clip))[0]["text"] == "fallback"
+
+# no captions anywhere and no Gemini key: extract_captions reaches local Whisper with the chosen model
+async def no_captions(*a, **k):
+    return []
+transcriber._get_transcript_api_captions = transcriber._get_manual_captions = transcriber._get_auto_captions = no_captions
+os.environ.pop("GEMINI_API_KEY", None)
+out = asyncio.run(transcriber.extract_captions("https://youtu.be/x", clip, whisper_model="small"))
+assert out[0]["text"] == "fallback" and calls[-1] == (clip, "small"), calls[-1]
 print("test_transcriber: all checks passed")

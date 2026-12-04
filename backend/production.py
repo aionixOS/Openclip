@@ -449,6 +449,6 @@ async def api_retry(job_id: str):
         raise HTTPException(404, "Job not found")
     if rows[0]["status"] not in ("error", "done"):
         raise HTTPException(409, "Job is already queued or running")
-    await library._exec("UPDATE projects SET status = 'queued', error = NULL, queued_at = ? WHERE id = ?", (library.now(), job_id))
+    await library._exec("UPDATE projects SET status = 'queued', error = NULL, error_message = NULL, queued_at = ? WHERE id = ?", (library.now(), job_id))
     _wake.set()
     return {"success": True}

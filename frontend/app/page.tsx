@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Film, Loader2, Moon, Se
 import { Dashboard, getDashboard, fmtDate, STATUS_META } from "@/lib/library";
 import { readiness } from "@/lib/readiness";
 import { PageHeader, ErrorBanner, card } from "@/components/library/ui";
+import { SystemSetup } from "@/components/SystemSetup";
 
 const READINESS = {
     low: { label: "Needs clips", cls: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
@@ -51,6 +52,9 @@ export default function DashboardPage() {
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader title="Dashboard" subtitle="What's ready to publish, and what tonight's production is doing." />
             {error && <ErrorBanner message={error} onRetry={load} />}
+
+            {/* Missing FFmpeg / yt-dlp / packages: one-click installer */}
+            <SystemSetup className="mb-6" />
 
             {!d && !error ? (
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-32 animate-pulse rounded-2xl bg-white/[0.04]" />)}</div>
