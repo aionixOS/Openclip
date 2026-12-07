@@ -46,6 +46,8 @@ PRIVACY = ("private", "unlisted", "public")
 EDITABLE = ("awaiting_approval", "approved", "failed_retryable", "failed_terminal")
 REJECTABLE = ("awaiting_approval", "approved")  # before the upload starts
 DUE = ("approved", "failed_retryable", "uploading")  # 'uploading' when picked up = a run that crashed mid-way
+MAX_THUMB_BYTES = 2 * 1024 * 1024  # YouTube's thumbnail limit
+THUMB_TYPES = {b"\x89PNG\r\n\x1a\n": ".png", b"\xff\xd8\xff": ".jpg"}  # magic bytes -> extension
 _IN = lambda statuses: "(" + ",".join(f"'{s}'" for s in statuses) + ")"  # constants only, never request data
 _wake = asyncio.Event()
 
@@ -326,6 +328,32 @@ async def api_edit(pub_id: str, body: CopyIn):
     if p["status"] != "awaiting_approval" or p["updated_at"] != stamp:
         raise HTTPException(409, f"Can't edit a publication that is {p['status']}")
     return view(p)
+
+
+@router.put("/api/originals/{pub_id}/thumb")
+async def api_replace_thumb(pub_id: str, request: Request):
+    """A person replaces the asset's thumbnail (the raw PNG or JPEG bytes as the body). The thumbnail belongs to the asset and is
+    in every approval hash, so each of its editable publications goes back to awaiting_approval. Refused once any has started uploading."""
+    p = await _pub(pub_id)
+    data = await request.body()
+    ext = next((e for magic, e in THUMB_TYPES.items() if data.startswith(magic)), None)
+    if not ext or len(data) > MAX_THUMB_BYTES:
+        raise HTTPException(400, "The thumbnail must be a PNG or JPEG of at most 2 MB")
+    if any(s["status"] in ("uploading", "published") for s in await library._rows(
+            "SELECT status FROM original_publications WHERE asset_id = ?", (p["asset_id"],))):
+        raise HTTPException(409, "This video has already started uploading: its thumbnail can't change here")
+    path = os.path.splitext(p["path"])[0] + ".thumb" + ext
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+    if p["thumbnail_path"] and p["thumbnail_path"] != path and os.path.exists(p["thumbnail_path"]):
+        os.remove(p["thumbnail_path"])
+    stamp = library.now()
+    await library._exec("UPDATE original_assets SET thumbnail_path = ?, thumbnail_sha256 = ?, updated_at = ? WHERE id = ?",
+                        (path, hashlib.sha256(data).hexdigest(), stamp, p["asset_id"]))
+    await library._exec(f"UPDATE original_publications SET {_REOPEN}, error = NULL, updated_at = ? WHERE asset_id = ? AND status IN {_IN(EDITABLE)}",
+                        (stamp, p["asset_id"]))
+    return view(await _pub(pub_id))
 
 
 @router.post("/api/originals/{pub_id}/approve")

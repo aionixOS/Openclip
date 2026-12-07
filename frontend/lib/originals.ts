@@ -68,5 +68,7 @@ export const rejectOriginal = (id: string, reason: string) =>
     req<OriginalPublication>(`/api/originals/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
 export const originalVideoUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/video`;
 export const originalThumbUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/thumb`;
+export const replaceOriginalThumb = (id: string, file: File) =>
+    req<OriginalPublication>(`/api/originals/${id}/thumb`, { method: "PUT", body: file, headers: { "Content-Type": file.type } });
 export const setDestinationOriginals = (id: string, allow_original: boolean, monetised: boolean) =>
     req<Destination>(`/api/destinations/${id}/originals`, { method: "PUT", body: JSON.stringify({ allow_original, monetised }) });

@@ -254,6 +254,7 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("POST", "/api/originals/{pub_id}/reject"): UI,
     ("GET", "/api/originals/{pub_id}/video"): UI,
     ("GET", "/api/originals/{pub_id}/thumb"): UI,
+    ("PUT", "/api/originals/{pub_id}/thumb"): UI,
     ("PUT", "/api/destinations/{dest_id}/originals"): UI,
     # API docs exist only with OPENCLIP_DOCS=1
     ("GET", "/docs"): UI,

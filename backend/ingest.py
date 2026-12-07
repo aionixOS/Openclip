@@ -29,7 +29,7 @@ router = APIRouter()
 with open(os.path.join(library.ROOT, "docs", "contracts", "delivery-manifest.v1.schema.json")) as _f:
     SCHEMA = json.load(_f)
 MAX_BYTES = int(os.getenv("OPENCLIP_ORIGINALS_MAX_BYTES", str(8 * 1024 ** 3)))
-MAX_THUMB_BYTES = 2 * 1024 * 1024  # YouTube's thumbnail limit
+MAX_THUMB_BYTES = originals.MAX_THUMB_BYTES
 MAX_MANIFEST_BYTES = 1024 * 1024
 _lock = asyncio.Lock()  # ponytail: one ingest at a time (single-process server); per-contentId locks if deliveries ever queue up
 

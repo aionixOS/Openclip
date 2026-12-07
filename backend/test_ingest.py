@@ -128,7 +128,7 @@ def write(name: str, data: bytes) -> tuple[str, str]:
 
 
 VIDEO, VSHA = write("essay.mp4", os.urandom(300_000))
-THUMB, TSHA = write("thumb.jpg", os.urandom(5_000))
+THUMB, TSHA = write("thumb.jpg", b"\xff\xd8\xff" + os.urandom(5_000))  # JPEG magic: a person can put it back (thumbnail replace)
 ATTRIB = '"Inspired" Kevin MacLeod (incompetech.com), CC BY 4.0, http://creativecommons.org/licenses/by/4.0/'
 
 
@@ -287,6 +287,21 @@ assert client.get(f"/api/originals/{PID}/video", headers=cookie).content == open
 assert client.get(f"/api/originals/{PID}/video", headers=cs).status_code == 403
 assert client.get(f"/api/originals/{PID}/thumb", headers=cookie).status_code == 200
 
+# --- replacing the thumbnail: a person only, PNG/JPEG only, and it re-opens an approval
+thumb, original_thumb = f"/api/originals/{PID}/thumb", client.get(f"/api/originals/{PID}/thumb", headers=cookie).content
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+assert client.put(thumb, content=PNG, headers=bearer("creative-studio")).status_code == 403
+assert client.put(thumb, content=PNG, headers=cookie).status_code == 403  # no CSRF
+assert client.put(thumb, content=b"GIF89a", headers=browser).status_code == 400
+assert client.put(thumb, content=b"\xff\xd8\xff" + b"0" * originals.MAX_THUMB_BYTES, headers=browser).status_code == 400
+r = client.put(thumb, content=PNG, headers=browser)
+assert r.status_code == 200 and r.json()["has_thumbnail"], r.text
+assert client.get(thumb, headers=cookie).content == PNG and f"{VSHA}.thumb.jpg" not in stored()
+assert client.post(f"/api/originals/{PID}/approve", headers=browser).status_code == 200
+assert client.put(thumb, content=original_thumb, headers=browser).status_code == 200  # back to the delivered one (TSHA)
+assert pub_row(PID)["status"] == "awaiting_approval" and pub_row(PID)["approval_hash"] is None
+assert [f for f in stored() if ".thumb" in f] == [f"{VSHA}.thumb.jpg"], stored()  # the .png was removed
+
 # --- approval: a person only, with CSRF on the cookie
 approve = f"/api/originals/{PID}/approve"
 for who in ("creative-studio", "mcp"):
@@ -354,6 +369,7 @@ assert b["snippet"]["description"] == f"Why agents are not a factory.\n\n#AI #So
 assert b["snippet"]["tags"][-1] == "cs" + VSHA[:10] and sum(len(t) + 1 for t in b["snippet"]["tags"]) <= 480  # marker survives the cap
 assert b["snippet"]["title"] == "The Next Software Factory" and b["snippet"]["categoryId"] == originals.CATEGORY
 assert yt.thumbs == ["vid001"]
+assert client.put(thumb, content=PNG, headers=browser).status_code == 409  # uploaded: the thumbnail can no longer change here
 row = pub_row(PID)
 assert row["status"] == "published" and row["platform_video_id"] == "vid001" and row["approval_hash"] is None and row["approved_by"] == "ui"
 assert row["url"] == "https://www.youtube.com/watch?v=vid001"

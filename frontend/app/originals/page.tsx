@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { CopyInput, OriginalPublication, OriginalStatus, Privacy, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl } from "@/lib/originals";
+import { CopyInput, OriginalPublication, OriginalStatus, Privacy, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb } from "@/lib/originals";
 import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
 
 const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
@@ -60,16 +60,28 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
     const r = p.rights;
     const meta = p.platform === "threads" ? "Threads" : "Instagram"; // name for non-YouTube rows
     const portrait = p.file && p.file.height > p.file.width;
+    const thumb = `${originalThumbUrl(p.id)}?v=${encodeURIComponent(p.updated_at)}`; // a replaced thumbnail keeps its URL: bust the cache
 
     return (
         <div className={`${card} grid gap-6 p-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]`}>
             <div className="space-y-3">
-                <video controls preload="metadata" src={originalVideoUrl(p.id)} poster={p.has_thumbnail ? originalThumbUrl(p.id) : undefined}
+                <video controls preload="metadata" src={originalVideoUrl(p.id)} poster={p.has_thumbnail ? thumb : undefined}
                     className={`w-full rounded-xl bg-black ${portrait ? "mx-auto max-h-[70vh] aspect-[9/16] w-auto" : "aspect-video"}`} />
-                {p.has_thumbnail && (
+                {(p.has_thumbnail || (editable && p.platform === "youtube")) && (
                     <div className="text-xs text-slate-400">Thumbnail
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={originalThumbUrl(p.id)} alt="Thumbnail" className="mt-1 w-40 rounded-lg ring-1 ring-white/10" />
+                        {p.has_thumbnail && <img src={thumb} alt="Thumbnail" className="mt-1 w-40 rounded-lg ring-1 ring-white/10" />}
+                        {/* YouTube only: Instagram Reels get no cover from OpenClip. A new thumbnail needs a fresh approval */}
+                        {editable && p.platform === "youtube" && (
+                            <label className={`${btnGhost} mt-2 block w-fit cursor-pointer ${busy ? "pointer-events-none opacity-40" : ""}`}>
+                                {p.has_thumbnail ? "Replace thumbnail" : "Add thumbnail"} (PNG or JPEG, up to 2 MB)
+                                <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (file) act(() => replaceOriginalThumb(p.id, file));
+                                }} />
+                            </label>
+                        )}
                     </div>
                 )}
                 <div className="rounded-xl bg-white/[0.03] p-3 text-xs text-slate-300 ring-1 ring-inset ring-white/[0.06]">
