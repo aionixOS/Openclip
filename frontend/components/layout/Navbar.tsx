@@ -33,7 +33,7 @@ export function Navbar() {
                         <span className="text-xl font-bold tracking-tight text-white">OpenClip</span>
                     </Link>
                     <nav className="hidden md:flex items-center gap-6">
-                        {[["/", "Dashboard"], ["/library", "Library"], ["/originals", "Originals"], ["/channels", "Channels"], ["/production", "Production"], ["/projects", "Projects"]].map(([href, label]) => (
+                        {[["/", "Dashboard"], ["/library", "Library"], ["/originals", "Originals"], ["/channels", "Channels"], ["/trends", "Trends"], ["/production", "Production"], ["/projects", "Projects"]].map(([href, label]) => (
                             <Link key={href} href={href} className={`text-sm font-medium transition-colors ${(href === "/" ? pathname === "/" : pathname.startsWith(href)) ? "text-white" : "text-slate-400 hover:text-white"}`}>
                                 {label}
                             </Link>

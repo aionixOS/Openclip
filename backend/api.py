@@ -64,6 +64,7 @@ import captioner # type: ignore
 import settings as settings_mod  # type: ignore
 import ffbin  # type: ignore
 import library  # type: ignore
+import engagement  # type: ignore
 import production  # type: ignore
 import copywriter  # type: ignore
 import shorts  # type: ignore
@@ -77,6 +78,7 @@ import qa  # type: ignore
 import frames_review  # type: ignore
 import originals  # type: ignore
 import instagram  # type: ignore
+import trends  # type: ignore
 import ingest  # type: ignore
 import json
 import numpy as np
@@ -126,6 +128,7 @@ app.include_router(library.router)
 app.include_router(production.router)
 app.include_router(publisher.router)
 app.include_router(instagram.router)
+app.include_router(trends.router)
 app.include_router(originals.router)
 app.include_router(ingest.router)
 
@@ -338,8 +341,10 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
 
             try:
                 signals = await asyncio.to_thread(shorts.moment_signals, file_path) if strat.use_signals else None
+                # a finished stream's "Most replayed" heatmap: look only where viewers did (live captures get chat instead)
+                heat = await asyncio.to_thread(engagement.fetch_heatmap, job["video_id"]) if job.get("kind") != "live" and job.get("video_id") else []
                 suggestions = await llm.get_clip_suggestions(
-                    transcript_segments, provider, api_key, model, video_duration, progress_callback=analyze_progress,
+                    engagement.focus(transcript_segments, heat) if heat else transcript_segments, provider, api_key, model, video_duration, progress_callback=analyze_progress,
                     strategy=strat if strat.pick_brief else None, signals=signals,
                     learned=await learning.learnings(strat.key) if strat.pick_brief else "")
                 if strat.pick_brief:  # the whole scored pool is the experiment record; only the selected ones get made
@@ -378,6 +383,7 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
         length = shorts.target_length(profile)
 
         recent_fx = None
+        unbacked = []  # picks the audience data didn't back: said on the project, not just in the log
         for i, suggestion in enumerate(suggestions):
             # Cut to the niche's Short length around the reaction peak, edges on speech boundaries.
             # Deterministic, so a resumed job lands on the same start and skips clips already made.
@@ -388,6 +394,11 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
                 suggestion = {**suggestion, "start": round(a, 2), "end": round(b, 2)}
             if round(suggestion["start"], 1) in existing:
                 continue  # resume: already rendered and registered
+            eng = engagement.measure(job, suggestion["start"], suggestion["end"])
+            if eng and not eng["ok"]:  # the audience didn't react here: data beats the picker's guess
+                logger.info("Skipping a clip of %s at %.0fs: %s", project_id, suggestion["start"], eng["note"])
+                unbacked.append(f"{suggestion['start']:.0f}s ({eng['note']})")
+                continue
             await _broadcast(project_id, "processing", 75 + (i / len(suggestions) * 20), f"Processing clip {i+1} of {len(suggestions)}...")
             talky = shorts.audio_note(transcript_segments, suggestion["start"], suggestion["end"]) is None
             if strat.name_streamer and len(copywriter.clip_excerpt(transcript_segments, suggestion["start"], suggestion["end"]).split()) < 12:
@@ -498,7 +509,8 @@ async def _run_pipeline(project_id: str, youtube_url: str) -> None:
         # ---- STEP 5: Clean up the (large) source; keep transcript + picks for re-runs ----
         if file_path and os.path.exists(file_path) and os.path.commonpath([os.path.abspath(file_path), os.path.abspath(project_dir)]) == os.path.abspath(project_dir):
             os.remove(file_path)
-        await library._exec("UPDATE projects SET status = 'done', finished_at = ? WHERE id = ?", (library.now(), project_id))
+        note = f"{len(unbacked)} of {len(suggestions)} picks dropped, audience data didn't back them: " + "; ".join(unbacked) if unbacked else None
+        await library._exec("UPDATE projects SET status = 'done', error = ?, finished_at = ? WHERE id = ?", (note, library.now(), project_id))
         await _broadcast(project_id, "done", 100, "Complete")
 
     except Exception as exc:

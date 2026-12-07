@@ -288,6 +288,17 @@ assert library.campaign_terms({**kai, "source_title": "PLAYING GTA 6"})["name"] 
 assert library.campaign_terms({**kai, "source_title": "GTA RP"}) is None
 assert library.campaign_terms({**kai, "source_rights": "permission", "source_title": "PLAYING GTA 6"}) is None  # blanket rights: no campaign rules
 
+# Creative Commons sources: the gate reads each video's own licence, refusing anything not recorded as CC BY
+cc = {"channel_id": "cc", "channel_name": "CC gameplay", "source_rights": "cc_by", "source_rights_evidence": "per video", "source_title": "Steep gameplay"}
+lic = lambda l: json.dumps({"license": l, "uploader": "joel", "uploader_url": "u", "checked_at": "t"})
+assert not library.source_rights_ok(cc)[0] and "recorded: nothing" in library.source_rights_ok(cc)[1]
+for bad in ["", "{bad", lic(""), lic("NA"), lic("Standard YouTube License"), json.dumps({"uploader": "joel"})]:
+    assert not library.source_rights_ok({**cc, "source_license": bad})[0], bad
+assert not library.source_rights_ok({**cc, "source_rights_evidence": "", "source_license": lic(library.CC_BY)})[0]  # evidence still required
+assert library.source_rights_ok({**cc, "source_license": lic("Creative Commons Attribution license (reuse allowed)")})[0]
+assert library.campaign_terms({**cc, "source_license": lic(library.CC_BY)}) is None
+
+
 
 async def campaign_record():
     class Req:
@@ -355,5 +366,59 @@ async def verdicts():
         pass
 
 
+async def audience():
+    """Where audience data exists it gates Approve recommended; where there is none, the clip isn't held back for it."""
+    ch = await library.api_create_channel(library.ChannelIn(name="Heat Streamer", youtube_url="https://www.youtube.com/@heat", output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'permission', usage_rights_evidence = 'test fixture' WHERE id = ?", (ch["id"],))
+    await library._exec("INSERT INTO projects (id, youtube_url, title, status, video_id) VALUES ('ph', 'https://www.youtube.com/watch?v=hhhhhhhhhhh', 'stream', 'done', 'hhhhhhhhhhh')")
+    os.makedirs(os.path.join(tmp, "heatmaps"), exist_ok=True)
+    json.dump([{"start": i * 100, "end": (i + 1) * 100, "value": v} for i, v in enumerate([.1, .2, .9, .3, .1, 1.0, .2, .1])],
+              open(os.path.join(tmp, "heatmaps", "hhhhhhhhhhh.json"), "w"))
+    good = {**m, "title": "Heat Streamer loses it", "hook": "he did not see that", "hashtags": ["#HeatStreamer", "#GTA6", "#Shorts"]}
+    for cid, start, pid in (("hot", 510, "ph"), ("cold", 10, "ph"), ("nodata", 0, "p1")):
+        f = os.path.join(tmp, cid + ".mp4"); open(f, "w").write(cid)
+        await library.register_clip(clip_id=cid, project_id=pid, channel_id=ch["id"], abs_path=f, thumbnail_path=None, start=start, end=start + 40,
+                                    meta=good, reason="", viral_score=8, face_count=1, layout_mode="facecam_stacked", caption_style="viral_word")
+    hot, cold, nodata = [await library.record_verdict(c, "approve", ["looks good"], "test") for c in ("hot", "cold", "nodata")]
+    assert hot["engagement"]["ok"] and hot["recommended"], (hot["approval_problems"], library.source_rights_ok(hot))
+    assert cold["engagement"] and not cold["engagement"]["ok"] and not cold["recommended"], cold["engagement"]
+    assert nodata["engagement"] is None and nodata["recommended"]
+
+
 asyncio.run(verdicts())
+asyncio.run(audience())
+
+
+async def cc_discovery():
+    """A cc_by search source queues only videos whose own licence reads CC BY, and the clip carries that licence to the gate."""
+    url = "https://www.youtube.com/results?search_query=cinematic+gameplay&sp=EgIwAQ%3D%3D"
+    src = await library.api_create_channel(library.ChannelIn(name="CC gameplay", youtube_url=url, output_dir=tmp))
+    await library._exec("UPDATE channels SET usage_rights = 'cc_by', usage_rights_evidence = 'per video', max_videos_per_run = 5 WHERE id = ?", (src["id"],))
+    chill = await library.api_create_destination(library.DestinationIn(name="Chill CC", strategy="chilled"))
+    await library.api_set_routes(src["id"], library.RoutesIn(destination_ids=[chill["id"]], filters={chill["id"]: library.RouteFilter(include=".")}))
+    vids = [{"id": i, "duration": d, "live_status": "not_live", "title": f"video {i}"} for i, d in
+            [("ccvideo0001", 600), ("stdvideo001", 600), ("unreadable1", 600), ("toolong0001", 6 * 3600), ("tooshort001", 60)]]
+    lic = {"ccvideo0001": {"license": "Creative Commons Attribution license (reuse allowed)", "uploader": "joel", "uploader_url": "u", "checked_at": "t"},
+           "stdvideo001": {"license": "", "uploader": "someone", "uploader_url": "u", "checked_at": "t"},
+           "unreadable1": {"license": "", "unreadable": True, "uploader": "", "uploader_url": "", "checked_at": "t"}}
+    seen = []
+    production.list_search_videos = lambda u, limit=30: vids if u == url else []
+    production.list_channel_videos = lambda u, limit=30: []
+    production.video_license = lambda v: seen.append(v) or lic[v]
+    production._keep_awake = lambda on: None
+    async def no_ref(force=False): return {}
+    production.refresh_reference = no_ref
+    run = await production.start_run("manual")
+    assert sorted(seen) == ["ccvideo0001", "stdvideo001", "unreadable1"], seen  # the length cap applies before any lookup
+    assert any("stdvideo001 (licence: standard)" in n for n in run["summary"]) and any("unreadable1 (licence unreadable)" in n for n in run["summary"]), run
+    projs = await library._rows("SELECT id, video_id, source_license FROM projects WHERE channel_id = ?", (src["id"],))
+    assert [p["video_id"] for p in projs] == ["ccvideo0001"], projs
+    f = os.path.join(tmp, "cc.mp4"); open(f, "w").close()
+    await library.register_clip(clip_id="CC1", project_id=projs[0]["id"], channel_id=src["id"], abs_path=f, thumbnail_path=None, start=0, end=30,
+                                meta=m, reason="", viral_score=8, face_count=0, layout_mode="blur_fit", caption_style="moment", strategy="chilled")
+    clip = await library.get_library_clip("CC1")
+    assert json.loads(clip["source_license"])["uploader"] == "joel" and library.source_rights_ok(clip) == (True, ""), clip.get("source_license")
+
+
+asyncio.run(cc_discovery())
 print("test_library: all checks passed")

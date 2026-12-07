@@ -60,6 +60,7 @@ export interface LibraryClip {
     approval_problems: string[];
     review_verdict: { verdict: "approve" | "reject" | "revise"; reasons: string[]; by: string; at: string; current: boolean } | null;
     recommended: boolean; // reviewer said approve, clip unchanged since, and every approval check passes
+    engagement: { source: "chat" | "heatmap"; ok: boolean; note: string; ratio?: number; value?: number; pct?: number } | null; // what the audience did at this moment
 }
 
 export interface Channel {
@@ -87,7 +88,7 @@ export interface Channel {
     usage_rights_terms: string; // JSON CampaignTerms when usage_rights is "campaign"
 }
 
-export type UsageRights = "none" | "permission" | "licensed" | "own" | "campaign";
+export type UsageRights = "none" | "permission" | "licensed" | "own" | "campaign" | "cc_by";
 export type CampaignPlatform = "youtube" | "tiktok" | "instagram" | "x";
 export interface CampaignInput {
     name: string; url: string; joined: boolean; scope: string; scope_pattern: string;

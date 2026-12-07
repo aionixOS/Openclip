@@ -16,6 +16,10 @@ const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
 };
 const EDITABLE: OriginalStatus[] = ["awaiting_approval", "approved", "failed_retryable", "failed_terminal"];
 const REJECTABLE: OriginalStatus[] = ["awaiting_approval", "approved"]; // before the upload starts
+// the page's tabs: everything not yet uploaded or rejected is still pending (failures included: they need you)
+const TABS = { pending: "Pending", published: "Published", rejected: "Rejected" } as const;
+type Tab = keyof typeof TABS;
+const tabOf = (s: OriginalStatus): Tab => (s === "published" || s === "rejected" ? s : "pending");
 const btnReject = "inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 transition disabled:opacity-40";
 
 // publish_at is UTC ("...Z"); the input shows local time
@@ -183,20 +187,34 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
 
 export default function OriginalsPage() {
     const [items, setItems] = useState<OriginalPublication[] | null>(null);
-    const [all, setAll] = useState(false);
+    const [tab, setTab] = useState<Tab>("pending");
+    const [channel, setChannel] = useState("");
     const [error, setError] = useState("");
     const load = useCallback(async () => {
         try { setItems(await listOriginals()); setError(""); } catch (e) { setError((e as Error).message); }
     }, []);
     useEffect(() => { listOriginals().then(setItems, (e: Error) => setError(e.message)); }, []);
-    const shown = (items ?? []).filter((p) => all || p.status === "awaiting_approval");
+    const inChannel = (items ?? []).filter((p) => !channel || p.destination_id === channel);
+    const shown = inChannel.filter((p) => tabOf(p.status) === tab);
+    const channels = [...new Map((items ?? []).map((p) => [p.destination_id, p.destination_name ?? "deleted channel"])).entries()];
 
     return (
         <main className="mx-auto max-w-7xl px-6 py-10 lg:px-20">
             <PageHeader title="Originals" subtitle="Finished videos from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
-                actions={<label className="flex items-center gap-2 text-sm text-slate-400"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show all</label>} />
+                actions={<select value={channel} onChange={(e) => setChannel(e.target.value)} className={`${inputCls} !w-56 text-sm`} aria-label="Channel">
+                    <option value="" className="bg-slate-900">All channels</option>
+                    {channels.map(([id, name]) => <option key={id} value={id} className="bg-slate-900">{name}</option>)}
+                </select>} />
+            <div role="tablist" className="mb-6 flex gap-2">
+                {(Object.keys(TABS) as Tab[]).map((t) => (
+                    <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                        className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === t ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5"}`}>
+                        {TABS[t]} <span className="text-slate-500">{inChannel.filter((p) => tabOf(p.status) === t).length}</span>
+                    </button>
+                ))}
+            </div>
             {error && <ErrorBanner message={error} onRetry={load} />}
-            {items && shown.length === 0 && <p className="text-sm text-slate-500">{all ? "No deliveries yet." : "Nothing is waiting for approval."}</p>}
+            {items && shown.length === 0 && <p className="text-sm text-slate-500">Nothing {TABS[tab].toLowerCase()}{channel ? " for this channel" : ""}.</p>}
             <div className="space-y-6">
                 {shown.map((p) => <OriginalCard key={`${p.id}:${p.updated_at}:${p.status}`} p={p} onChanged={load} onError={setError} />)}
             </div>

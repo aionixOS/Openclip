@@ -61,6 +61,15 @@ function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; sel
     );
 }
 
+// Pending / Published / Rejected, as on Originals; the status chips narrow within the chosen tab.
+// Uploaded (on YouTube, not public yet) counts as published.
+const TABS = {
+    pending: { label: "Pending", statuses: ["generated", "ready", "scheduled", "failed"] as ClipStatus[] },
+    published: { label: "Published", statuses: ["uploaded", "published"] as ClipStatus[] },
+    rejected: { label: "Rejected", statuses: ["rejected"] as ClipStatus[] },
+};
+type Tab = keyof typeof TABS;
+
 function LibraryInner() {
     const router = useRouter();
     const sp = useSearchParams();
@@ -69,6 +78,9 @@ function LibraryInner() {
         date_from: sp.get("from") ?? "", date_to: sp.get("to") ?? "",
     };
     const status = (sp.get("status") ?? "") as ClipStatus | "";
+    // links like /library?status=published (dashboard, Channels) carry no tab: open the tab that holds that status
+    const tab: Tab = (sp.get("tab") ?? "") in TABS ? (sp.get("tab") as Tab)
+        : (Object.keys(TABS) as Tab[]).find((t) => status && TABS[t].statuses.includes(status)) ?? "pending";
     const openId = sp.get("clip");
 
     const [clips, setClips] = useState<LibraryClip[] | null>(null);
@@ -106,7 +118,8 @@ function LibraryInner() {
         for (const clip of clips ?? []) c[clip.status] = (c[clip.status] ?? 0) + 1;
         return c;
     }, [clips]);
-    const visible = useMemo(() => (clips ?? []).filter((c) => !status || c.status === status), [clips, status]);
+    const visible = useMemo(() => (clips ?? []).filter((c) => TABS[tab].statuses.includes(c.status) && (!status || c.status === status)), [clips, tab, status]);
+    const tabCount = (t: Tab) => TABS[t].statuses.reduce((n, s) => n + (counts[s] ?? 0), 0);
     const openIdx = visible.findIndex((c) => c.id === openId);
     const openClip = openIdx >= 0 ? visible[openIdx] : (clips ?? []).find((c) => c.id === openId);
 
@@ -193,13 +206,21 @@ function LibraryInner() {
                     <input type="date" value={filters.date_from} onChange={(e) => setParam({ from: e.target.value })} className={fieldCls} aria-label="Generated from" />
                     <input type="date" value={filters.date_to} onChange={(e) => setParam({ to: e.target.value })} className={fieldCls} aria-label="Generated until" />
                     {anyFilter && (
-                        <button onClick={() => { setSearch(""); router.replace("/library", { scroll: false }); }} className={`${btnGhost} !px-3`}>
+                        <button onClick={() => { setSearch(""); router.replace(tab === "pending" ? "/library" : `/library?tab=${tab}`, { scroll: false }); }} className={`${btnGhost} !px-3`}>
                             <X className="h-4 w-4" /> Clear
                         </button>
                     )}
                 </div>
+                <div className="mt-3 flex gap-2" role="tablist" aria-label="Pending, published or rejected">
+                    {(Object.keys(TABS) as Tab[]).map((t) => (
+                        <button key={t} role="tab" aria-selected={tab === t} onClick={() => setParam({ tab: t === "pending" ? "" : t, status: "" })}
+                            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === t ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5"}`}>
+                            {TABS[t].label} <span className="text-slate-500">{tabCount(t)}</span>
+                        </button>
+                    ))}
+                </div>
                 <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Filter by status">
-                    {(["", ...CLIP_STATUSES] as (ClipStatus | "")[]).map((s) => (
+                    {(["", ...CLIP_STATUSES.filter((s) => TABS[tab].statuses.includes(s))] as (ClipStatus | "")[]).map((s) => (
                         <button
                             key={s || "all"}
                             role="tab"
@@ -208,7 +229,7 @@ function LibraryInner() {
                             className={`flex-none rounded-full px-3 py-1.5 text-xs font-semibold transition ${status === s ? "bg-white text-black" : "bg-white/5 text-slate-300 hover:bg-white/10"}`}
                         >
                             {s ? STATUS_META[s].label : "All"}
-                            <span className={`ml-1.5 ${status === s ? "text-black/50" : "text-slate-500"}`}>{s ? counts[s] ?? 0 : clips?.length ?? 0}</span>
+                            <span className={`ml-1.5 ${status === s ? "text-black/50" : "text-slate-500"}`}>{s ? counts[s] ?? 0 : tabCount(tab)}</span>
                         </button>
                     ))}
                 </div>

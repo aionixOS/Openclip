@@ -363,4 +363,13 @@ async def main():
     print("test_publisher: all checks passed")
 
 
+# CC BY sources carry attribution in the description; other sources don't
+_cc = {"id": "abcdef12-0000", "title": "t", "description": "d" * 5000, "hashtags": ["#x"], "keywords": [], "source_title": "Steep gameplay",
+       "source_url": "https://www.youtube.com/watch?v=EnGiQrWBrko",
+       "source_license": json.dumps({"license": "Creative Commons Attribution license (reuse allowed)", "uploader": "joel"})}
+_d = publisher.video_body(_cc, None)["snippet"]["description"]
+assert 'Source: "Steep gameplay" by joel (https://www.youtube.com/watch?v=EnGiQrWBrko)' in _d and "licensed under cc by" in _d.lower() and "Changes:" in _d and _d.endswith("#x")
+for other in [{**_cc, "source_license": None}, {**_cc, "source_license": json.dumps({"license": "", "uploader": "joel"})}]:
+    assert "Source:" not in publisher.video_body(other, None)["snippet"]["description"]
+
 asyncio.run(main())

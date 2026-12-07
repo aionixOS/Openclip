@@ -36,7 +36,7 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
 
 const RIGHTS_LABEL: Record<UsageRights, string> = {
     none: "No documented rights", permission: "Permission granted", licensed: "Licensed", own: "Our own content",
-    campaign: "Campaign (scoped)",
+    campaign: "Campaign (scoped)", cc_by: "Creative Commons BY (checked per video)",
 };
 const PLATFORMS: [CampaignPlatform, string][] = [["youtube", "YouTube Shorts"], ["tiktok", "TikTok"], ["instagram", "Instagram Reels"], ["x", "X"]];
 const NO_CAMPAIGN: CampaignInput = { name: "", url: "", joined: true, scope: "", scope_pattern: "", platforms: [], streams_only: true, rules: "", rules_checked: false, screenshot: "" };

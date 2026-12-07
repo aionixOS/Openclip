@@ -244,6 +244,11 @@ POLICY: dict[tuple[str, str], frozenset] = {
     # instagram: a person pastes or removes an account's token; no agent can
     ("POST", "/api/instagram/{dest_id}/token"): UI,
     ("DELETE", "/api/instagram/{dest_id}/token"): UI,
+    # trends: read, set keywords, refresh (spends quota) and queue a tracked creator's video: people only
+    ("GET", "/api/trends"): UI,
+    ("PUT", "/api/trends/{dest_id}/keywords"): UI,
+    ("POST", "/api/trends/{dest_id}/refresh"): UI,
+    ("POST", "/api/trends/queue"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
     # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags
     ("POST", "/api/v1/ingest"): UI_CS,

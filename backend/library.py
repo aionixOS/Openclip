@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
 import database  # type: ignore
+import engagement  # type: ignore
 import strategies  # type: ignore
 
 router = APIRouter()
@@ -29,7 +30,8 @@ router = APIRouter()
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_LIBRARY_DIR = os.path.abspath(os.getenv("LIBRARY_DIR", os.path.join(ROOT, "library")))
 
-USAGE_RIGHTS = ("none", "permission", "licensed", "own", "campaign")  # a source creator's documented permission for us to publish clips of their content
+USAGE_RIGHTS = ("none", "permission", "licensed", "own", "campaign", "cc_by")
+CC_BY = "Creative Commons Attribution"  # how yt-dlp reports YouTube's CC BY licence; anything else is a standard licence  # a source creator's documented permission for us to publish clips of their content
 CAMPAIGN_PLATFORMS = ("youtube", "tiktok", "instagram", "x")
 PLATFORMS = ("youtube", "instagram", "threads")  # where a destination publishes
 PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "threads": "Threads", "tiktok": "TikTok", "x": "X"}
@@ -115,6 +117,13 @@ def source_rights_ok(clip: dict, platform: str = "youtube") -> tuple[bool, str]:
             return False, f"outside campaign '{name}': it only covers streams, and this source isn't a recorded livestream"
         if not clip.get("source_title") or not in_scope:
             return False, f"outside campaign '{name}': it only covers {scope}, and this source ('{clip.get('source_title') or 'unknown'}') isn't one"
+    if rights == "cc_by":  # per video, not per channel: the source video itself must carry YouTube's CC BY licence
+        try:
+            lic = json.loads(clip.get("source_license") or "")["license"]
+        except (ValueError, KeyError, TypeError):
+            lic = ""
+        if not lic.startswith(CC_BY):
+            return False, f"the source video's own licence isn't Creative Commons Attribution (recorded: {lic or 'nothing'})"
     return True, ""
 
 
@@ -170,7 +179,9 @@ async def register_clip(*, clip_id: str, project_id: str, channel_id: Optional[s
          int(bool(caption_style and caption_style != "none")), meta["title"], meta.get("hook"), meta["description"], reason, viral_score,
          face_count, layout_mode, caption_style, json.dumps(meta["hashtags"]), json.dumps(meta["keywords"]), ts, ts),
     )
-    await _exec("UPDATE clips SET strategy = ? WHERE id = ?", (strategy, clip_id))
+    proj = await _rows("SELECT id, video_id FROM projects WHERE id = ?", (project_id,))
+    eng = engagement.measure(proj[0], start, end) if proj else None
+    await _exec("UPDATE clips SET strategy = ?, engagement = ? WHERE id = ?", (strategy, json.dumps(eng) if eng else None, clip_id))
     # a clip only goes to the routed channels whose strategy picked it
     for r in await _rows("""SELECT r.destination_id FROM routes r JOIN destinations d ON d.id = r.destination_id
                             WHERE r.channel_id = ? AND d.strategy = ?""", (channel_id, strategy)):
@@ -270,7 +281,8 @@ async def init_schema() -> None:
             "destinations": ["slots TEXT NOT NULL DEFAULT '12:00,18:00'", "strategy TEXT NOT NULL DEFAULT 'streamer'",
                              f"timezone TEXT NOT NULL DEFAULT '{LOCAL_TZ}'", "yt_channel_id TEXT", "yt_channel_title TEXT",
                              "yt_refresh_expires_at TEXT",
-                             "platform TEXT NOT NULL DEFAULT 'youtube'", "ig_user_id TEXT", "ig_username TEXT"],  # set when Google limits the sign-in (app in Testing: 7 days); NULL = no expiry
+                             "platform TEXT NOT NULL DEFAULT 'youtube'", "ig_user_id TEXT", "ig_username TEXT",
+                             "trend_keywords TEXT"],  # comma-separated niche keywords for trends.py  # set when Google limits the sign-in (app in Testing: 7 days); NULL = no expiry
             # NULL include = use the source channel's title filter; '' = every title. exclude adds to the channel's.
             "routes": ["include_filter TEXT", "exclude_filter TEXT NOT NULL DEFAULT ''"],
             "publications": ["scheduled_at TEXT", "error TEXT", "upload_state TEXT NOT NULL DEFAULT ''", "attempts INTEGER NOT NULL DEFAULT 0",
@@ -281,12 +293,14 @@ async def init_schema() -> None:
                              "approved_at TEXT"],  # what we last set on YouTube: an ISO publishAt, or 'public'; NULL = not ours/unknown
             "projects": ["strategy TEXT NOT NULL DEFAULT 'streamer'", "channel_id TEXT", "video_id TEXT", "kind TEXT DEFAULT 'manual'", "run_id TEXT",
                          "error TEXT", "queued_at TEXT", "started_at TEXT", "finished_at TEXT", "source_path TEXT",
-                         "attempts INTEGER NOT NULL DEFAULT 0", "source_live_status TEXT"],  # yt-dlp live_status: 'was_live' = a stream VOD
+                         "attempts INTEGER NOT NULL DEFAULT 0", "source_live_status TEXT",
+                         "source_license TEXT"],  # JSON {license, uploader, uploader_url, checked_at}, read from the video at discovery  # yt-dlp live_status: 'was_live' = a stream VOD
             "clips": ["channel_id TEXT", "description TEXT", "hook TEXT", "abs_path TEXT", "thumbnail_path TEXT",
                       "review_status TEXT DEFAULT 'generated'", "updated_at TEXT", "audio_note TEXT", "sfx TEXT",
                       "strategy TEXT NOT NULL DEFAULT 'streamer'", "moment_score REAL", "moment_type TEXT", "scores TEXT",
                       "warnings TEXT", "risk_ack INTEGER NOT NULL DEFAULT 0", "edit_notes TEXT",
-                      "review_verdict TEXT"],  # JSON: a reviewer's approve/reject/revise with reasons, tied to the version reviewed
+                      "review_verdict TEXT",  # JSON: a reviewer's approve/reject/revise with reasons, tied to the version reviewed
+                      "engagement TEXT"],  # JSON: what the audience did at this moment (engagement.measure), NULL = no data
         }
         for table, cols in new_cols.items():
             existing = {r[1] for r in await (await conn.execute(f"PRAGMA table_info({table})")).fetchall()}
@@ -480,6 +494,8 @@ async def api_set_rights(channel_id: str, body: RightsIn, request: Request):
         t = _campaign_terms(channel_id, body.campaign, ch.get("usage_rights_terms") or "")
         terms = json.dumps(t)
         evidence = evidence or f"{t['url']} (screenshot {t['screenshot']['path']}, sha256 {t['screenshot']['sha256'][:12]})"
+    if body.usage_rights == "cc_by":
+        evidence = evidence or "each source video's own YouTube licence is read at discovery; only CC BY videos are queued or uploaded"
     if body.usage_rights != "none" and not evidence:
         raise HTTPException(400, "Evidence (a URL or a note naming the document) is required")
     await _exec("UPDATE channels SET usage_rights=?, usage_rights_evidence=?, usage_rights_by=?, usage_rights_at=?, usage_rights_terms=? WHERE id=?",
@@ -609,7 +625,7 @@ async def api_delete_destination(dest_id: str):
 
 async def _clip_rows(where: str = "", params: tuple = ()) -> list[dict]:
     clips = await _rows(
-        f"""SELECT c.*, p.title AS source_title, p.youtube_url AS source_url, p.video_id, p.kind AS source_kind, p.source_live_status,
+        f"""SELECT c.*, p.title AS source_title, p.youtube_url AS source_url, p.video_id, p.kind AS source_kind, p.source_live_status, p.source_license,
                    ch.name AS channel_name, ch.usage_rights AS source_rights, ch.usage_rights_evidence AS source_rights_evidence, ch.usage_rights_terms AS source_rights_terms
             FROM clips c JOIN projects p ON p.id = c.project_id LEFT JOIN channels ch ON ch.id = c.channel_id
             {where} ORDER BY c.created_at DESC""",
@@ -629,6 +645,7 @@ async def _clip_rows(where: str = "", params: tuple = ()) -> list[dict]:
         c["review_status"] = c.get("review_status") or "generated"
         c["status"] = clip_status(c["review_status"], [p["status"] for p in c["publications"]])
         c["file_exists"] = bool(c.get("abs_path")) and os.path.exists(c["abs_path"])
+        c["engagement"] = json.loads(c["engagement"]) if c.get("engagement") else None
         for k in ("scores", "warnings", "edit_notes"):
             c[k] = json.loads(c[k]) if c.get(k) else ({} if k != "warnings" else [])
         c["risk_ack"] = bool(c.get("risk_ack"))
@@ -638,7 +655,8 @@ async def _clip_rows(where: str = "", params: tuple = ()) -> list[dict]:
         c["review_verdict"] = v and {**v, "current": v.get("fingerprint") == verdict_fingerprint(c)}
         # "Approve recommended" offers only these; the approval itself still runs every check (bulk-status, by a person)
         c["recommended"] = bool(v and v["verdict"] == "approve" and c["review_verdict"]["current"] and c["review_status"] == "generated"
-                                and not c["approval_problems"] and source_rights_ok(c)[0])
+                                and not c["approval_problems"] and source_rights_ok(c)[0]
+                                and (c["engagement"] is None or c["engagement"]["ok"]))  # audience data, where it exists, gates it
     return clips
 
 
@@ -742,7 +760,7 @@ async def api_patch_clip(clip_id: str, body: ClipPatch):
 # A publication with what slot placement needs. rank: clips from a live stream outrank everything else, newer streams first.
 _SLOT_SQL = """SELECT pb.id, pb.status, pb.scheduled_at, pb.platform_video_id, pb.yt_publish_at, d.id AS did, d.slots, d.timezone,
                       c.channel_id, ch.usage_rights AS source_rights, ch.usage_rights_evidence AS source_rights_evidence,
-                      ch.usage_rights_terms AS source_rights_terms, p.title AS source_title, p.kind AS source_kind, p.source_live_status,
+                      ch.usage_rights_terms AS source_rights_terms, p.title AS source_title, p.kind AS source_kind, p.source_live_status, p.source_license,
                       CASE WHEN p.kind = 'live' THEN COALESCE(p.queued_at, '') ELSE '' END AS rank
                FROM publications pb JOIN destinations d ON d.id = pb.destination_id JOIN clips c ON c.id = pb.clip_id
                LEFT JOIN projects p ON p.id = c.project_id LEFT JOIN channels ch ON ch.id = c.channel_id"""

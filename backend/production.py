@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Optional
@@ -24,6 +25,8 @@ from fastapi import APIRouter, HTTPException  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
 import database  # type: ignore
+import downloader  # type: ignore
+import engagement  # type: ignore
 import ffbin  # type: ignore
 import library  # type: ignore
 import settings as settings_mod  # type: ignore
@@ -119,6 +122,37 @@ def list_channel_videos(channel_url: str, limit: int = 30) -> list[dict]:
     return out
 
 
+MAX_SEARCH_S = 90 * 60  # a search can surface 10-hour videos; the whole file is downloaded, so cap it
+
+
+def is_search(url: str) -> bool:
+    """A source that is a YouTube search (e.g. Creative Commons gameplay) instead of one creator's channel."""
+    return "/results?" in url
+
+
+def list_search_videos(search_url: str, limit: int = 30) -> list[dict]:
+    out = []
+    for line in _ytdlp("--flat-playlist", "--playlist-end", str(limit),
+                       "--print", "%(id)s\t%(duration)s\t%(live_status)s\t%(title)s", search_url).splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) == 4 and parts[1] not in ("NA", "None", ""):
+            out.append({"id": parts[0], "duration": float(parts[1]), "live_status": parts[2], "title": parts[3]})
+    return out
+
+
+def video_license(video_id: str) -> dict:
+    """The video's own licence as YouTube reports it, with who to credit. A search filter is only a hint; this is the check."""
+    try:
+        out = _ytdlp("--skip-download", "--print", "%(license)s\t%(channel)s\t%(channel_url)s",
+                     f"https://www.youtube.com/watch?v={video_id}", timeout=90).strip()
+    except subprocess.TimeoutExpired:
+        out = ""
+    if not out:  # premiere, age gate, removed, rate limit: unknown, which counts as not CC BY
+        return {"license": "", "unreadable": True, "uploader": "", "uploader_url": "", "checked_at": library.now()}
+    lic, who, url = (out.split("\t") + ["", ""])[:3]
+    return {"license": "" if lic == "NA" else lic, "uploader": who, "uploader_url": url, "checked_at": library.now()}
+
+
 def current_live(channel_url: str) -> Optional[dict]:
     base = re.sub(r"/(featured|videos|streams|shorts)/?$", "", channel_url.rstrip("/"))
     try:
@@ -189,7 +223,7 @@ def title_ok(route: dict, title: str) -> bool:
 
 async def queue_job(youtube_url: str, channel_id: Optional[str], kind: str, run_id: Optional[str],
                     title: Optional[str] = None, source_path: Optional[str] = None, project_id: Optional[str] = None,
-                    strategy: str = "streamer", live_status: Optional[str] = None) -> str:
+                    strategy: str = "streamer", live_status: Optional[str] = None, source_license: Optional[dict] = None) -> str:
     pid = project_id or str(uuid.uuid4())
     await library._exec(
         """INSERT INTO projects (id, youtube_url, title, status, created_at, channel_id, video_id, kind, run_id, queued_at, source_path, strategy,
@@ -197,6 +231,8 @@ async def queue_job(youtube_url: str, channel_id: Optional[str], kind: str, run_
         (pid, youtube_url, title, "queued", library.now(), channel_id, library.video_id_from_url(youtube_url), kind, run_id,
          library.now(), source_path, strategy, live_status),
     )
+    if source_license:
+        await library._exec("UPDATE projects SET source_license = ? WHERE id = ?", (json.dumps(source_license), pid))
     _wake.set()
     return pid
 
@@ -216,7 +252,13 @@ async def capture_channel_live(ch: dict, routes: list[dict], run_id: Optional[st
     pdir = os.path.join(TMP_DIR, pid)
     os.makedirs(pdir, exist_ok=True)
     src = os.path.join(pdir, "live_capture.mp4")
+    engagement.record_chat(live["id"])  # runs for the rest of the stream; the next capture's stretch has chat data
+    live_edge = time.time()  # the capture reads the DVR backlog up to the live edge as of now, which is what chat was reacting to
     await asyncio.to_thread(capture_live, live["id"], minutes, src)
+    try:
+        dur = downloader._get_duration(src)
+    except Exception:  # timing is only for matching chat; never lose a capture over it
+        dur = minutes * 60
     _live_last[live["id"]] = datetime.now()
     for k, strat in enumerate(r["strategy"] for r in live_routes):  # each job deletes its source when done, so each gets its own copy
         spid, ssrc = pid, src
@@ -225,6 +267,7 @@ async def capture_channel_live(ch: dict, routes: list[dict], run_id: Optional[st
             os.makedirs(os.path.join(TMP_DIR, spid), exist_ok=True)
             ssrc = os.path.join(TMP_DIR, spid, "live_capture.mp4")
             shutil.copy2(src, ssrc)
+        engagement.save_capture(spid, live["id"], live_edge, dur)
         await queue_job(f"https://www.youtube.com/watch?v={live['id']}", ch["id"], "live", run_id,
                         f"{live['title']} (live, {datetime.now():%Y-%m-%d %H:%M}, last {minutes} min)", ssrc, spid, strategy=strat)
     return len(live_routes)
@@ -272,14 +315,22 @@ async def start_run(trigger: str) -> dict:
                 logger.exception("Live capture failed for %s", ch["name"])
                 notes.append(f"{ch['name']}: live capture failed ({e})")
             try:
-                vids = await asyncio.to_thread(list_channel_videos, ch["youtube_url"])
-                eligible = [v for v in vids if v["live_status"] not in ("is_live", "is_upcoming") and v["duration"] >= 120]
+                search = is_search(ch["youtube_url"])
+                vids = await asyncio.to_thread(list_search_videos if search else list_channel_videos, ch["youtube_url"])
+                eligible = [v for v in vids if v["live_status"] not in ("is_live", "is_upcoming") and v["duration"] >= 120
+                            and (not search or v["duration"] <= MAX_SEARCH_S)]
                 picks = []
                 for route in routes:  # newest unprocessed videos that pass this route's filters
                     strat = route["strategy"]
                     for v in [v for v in eligible if (v["id"], strat) not in done and title_ok(route, v["title"])][: ch["max_videos_per_run"]]:
+                        lic = None
+                        if ch.get("usage_rights") == "cc_by":  # never queue footage whose own licence we haven't read as CC BY
+                            lic = await asyncio.to_thread(video_license, v["id"])
+                            if not lic["license"].startswith(library.CC_BY):
+                                notes.append(f"{ch['name']}: skipped {v['id']} ({'licence unreadable' if lic.get('unreadable') else 'licence: ' + (lic['license'] or 'standard')})")
+                                continue
                         await queue_job(f"https://www.youtube.com/watch?v={v['id']}", ch["id"], "vod", run_id, v["title"], strategy=strat,
-                                        live_status=v["live_status"])
+                                        live_status=v["live_status"], source_license=lic)
                         done.add((v["id"], strat))
                         picks.append(v)
                         queued += 1

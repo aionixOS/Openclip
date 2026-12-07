@@ -82,10 +82,22 @@ def publish_at_utc(scheduled_at: str, tz: str) -> str:
 DISCLOSURE = "#Ad"  # an accepted wording in Content Rewards' FTC guide (6.1); "#Spon"/"#Collab" are not
 
 
+def attribution(clip: dict) -> str:
+    """YouTube's CC BY licence asks for the creator, the source, the licence and a note of changes. Empty for other sources."""
+    try:
+        lic = json.loads(clip.get("source_license") or "")
+    except ValueError:
+        return ""
+    if not str(lic.get("license", "")).startswith(library.CC_BY):
+        return ""
+    return (f"\n\nSource: \"{clip.get('source_title') or 'original video'}\" by {lic.get('uploader') or 'the original creator'} ({clip.get('source_url')})"
+            f"\nLicensed under CC BY (Creative Commons Attribution). Changes: trimmed, reframed to vertical, captions and effects added")
+
+
 def video_body(clip: dict, publish_at: Optional[str], paid: bool = False) -> dict:
     """YouTube metadata from the clip. Hashtags go at the end of the description (YouTube reads them there).
     paid (a campaign clip): disclosure at the top of the description plus YouTube's paid-promotion flag (Content Rewards FTC guide 4.3, 5.4)."""
-    desc = f"{clip['description']}\n\n{' '.join(clip['hashtags'])}".strip()
+    desc = f"{clip['description'][:3800]}{attribution(clip)}\n\n{' '.join(clip['hashtags'])}".strip()
     if paid:
         desc = f"{DISCLOSURE}\n\n{desc}"
     tags, total = [], 0
@@ -380,7 +392,7 @@ async def sync_schedules() -> None:
     """
     rows = await library._rows("""SELECT pb.*, d.timezone, c.channel_id, ch.name AS channel_name, ch.usage_rights AS source_rights,
                                          ch.usage_rights_evidence AS source_rights_evidence, ch.usage_rights_terms AS source_rights_terms,
-                                         p.title AS source_title, p.kind AS source_kind, p.source_live_status
+                                         p.title AS source_title, p.kind AS source_kind, p.source_live_status, p.source_license
                                   FROM publications pb JOIN destinations d ON d.id = pb.destination_id
                                   JOIN clips c ON c.id = pb.clip_id LEFT JOIN channels ch ON ch.id = c.channel_id
                                   LEFT JOIN projects p ON p.id = c.project_id
@@ -474,6 +486,11 @@ async def tick() -> None:
         await instagram.tick()  # last: a Reel waits on Meta's processing, YouTube work shouldn't wait on it
     except Exception:
         logger.exception("Instagram tick failed")
+    try:
+        import trends  # type: ignore
+        await trends.daily()
+    except Exception:
+        logger.exception("Daily trends run failed")
     global _stats_at
     if _stats_at is None or datetime.now() - _stats_at >= STATS_EVERY:
         _stats_at = datetime.now()
