@@ -75,7 +75,7 @@ export function ProjectCard({ project, onDelete }: ProjectCardProps) {
                     <div className="flex items-center gap-4 text-gray-400">
                         <div className="flex items-center gap-1.5">
                             <Scissors className="h-4 w-4" />
-                            <span>{project.clip_count || 0} clips</span>
+                            <span>{project.clip_count || 0} petals</span>
                         </div>
                         <span className="text-xs">{formattedDate}</span>
                     </div>

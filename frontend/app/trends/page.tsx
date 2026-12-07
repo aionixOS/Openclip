@@ -18,7 +18,7 @@ function Videos({ title, items, metric, onQueue }: { title: string; items: Trend
                         <span className="w-24 flex-none font-mono text-xs text-emerald-300">{metric(v)}</span>
                         <a href={v.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-slate-200 hover:text-white">{v.title}
                             <span className="ml-2 text-xs text-slate-500">{v.channel} · {n(v.views)} views</span><ExternalLink className="ml-1 inline h-3 w-3 text-slate-500" /></a>
-                        {v.tracked_channel_id && !v.live_now && <button onClick={() => onQueue(v)} className={`${btnGhost} !py-1 text-xs`}>Clip it</button>}
+                        {v.tracked_channel_id && !v.live_now && <button onClick={() => onQueue(v)} className={`${btnGhost} !py-1 text-xs`}>Cut petals</button>}
                     </li>
                 ))}
             </ul>
@@ -43,7 +43,7 @@ export default function TrendsPage() {
     const queue = async (v: TrendVideo) => {
         try {
             const r = await queueTrend(v.id);
-            setNotice(r.queued.length ? `Queued "${v.title}" for clipping (${r.queued.join(", ")}). Clips still need your approval.` : `"${v.title}" is already queued or doesn't match this creator's title filters.`);
+            setNotice(r.queued.length ? `Queued "${v.title}" for cutting (${r.queued.join(", ")}). Petals still need your approval.` : `"${v.title}" is already queued or doesn't match this creator's title filters.`);
         } catch (e) { setError((e as Error).message); }
     };
 

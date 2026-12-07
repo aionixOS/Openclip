@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 64" role="img" aria-label="Content Garden">
+  <defs>
+    <linearGradient id="petal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fda4af"/>
+      <stop offset="1" stop-color="#fb7185"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#14532d"/>
+  <path d="M32 46 C32 52 30 56 28 58" stroke="#86efac" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <path d="M30 54 C24 54 20 50 19 46 C25 46 29 49 30 54 Z" fill="#4ade80"/>
+  <g fill="url(#petal)" transform="translate(32 30)">
+    <ellipse cx="0" cy="-11" rx="7" ry="11"/>
+    <ellipse cx="0" cy="-11" rx="7" ry="11" transform="rotate(72)"/>
+    <ellipse cx="0" cy="-11" rx="7" ry="11" transform="rotate(144)"/>
+    <ellipse cx="0" cy="-11" rx="7" ry="11" transform="rotate(216)"/>
+    <ellipse cx="0" cy="-11" rx="7" ry="11" transform="rotate(288)"/>
+  </g>
+  <circle cx="32" cy="30" r="6" fill="#fcd34d"/>
+  <text x="80" y="42" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#16a34a">Content <tspan fill="#e11d48">Garden</tspan></text>
+</svg>

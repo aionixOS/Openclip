@@ -17,7 +17,7 @@ const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
 const EDITABLE: OriginalStatus[] = ["awaiting_approval", "approved", "failed_retryable", "failed_terminal"];
 const REJECTABLE: OriginalStatus[] = ["awaiting_approval", "approved"]; // before the upload starts
 // the page's tabs: everything not yet uploaded or rejected is still pending (failures included: they need you)
-const TABS = { pending: "Pending", published: "Published", rejected: "Rejected" } as const;
+const TABS = { pending: "Budding", published: "In bloom", rejected: "Pruned" } as const;
 type Tab = keyof typeof TABS;
 const tabOf = (s: OriginalStatus): Tab => (s === "published" || s === "rejected" ? s : "pending");
 const btnReject = "inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 transition disabled:opacity-40";
@@ -170,7 +170,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                 </div>
                 {rejecting && REJECTABLE.includes(p.status) && (
                     <div className="space-y-3 rounded-xl bg-rose-500/[0.06] p-3 ring-1 ring-inset ring-rose-400/20">
-                        <p className="text-xs text-rose-100">Reject this video for {p.destination_name ?? "this channel"}? It will never be uploaded there, and this can&apos;t be undone.</p>
+                        <p className="text-xs text-rose-100">Reject this flower for {p.destination_name ?? "this channel"}? It will never be uploaded there, and this can&apos;t be undone.</p>
                         <Field label="Reason (optional)">
                             <input value={reason} maxLength={1000} disabled={busy} onChange={(e) => setReason(e.target.value)} className={inputCls} />
                         </Field>
@@ -200,7 +200,7 @@ export default function OriginalsPage() {
 
     return (
         <main className="mx-auto max-w-7xl px-6 py-10 lg:px-20">
-            <PageHeader title="Originals" subtitle="Finished videos from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
+            <PageHeader title="Flowers" subtitle="Finished flowers from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
                 actions={<select value={channel} onChange={(e) => setChannel(e.target.value)} className={`${inputCls} !w-56 text-sm`} aria-label="Channel">
                     <option value="" className="bg-slate-900">All channels</option>
                     {channels.map(([id, name]) => <option key={id} value={id} className="bg-slate-900">{name}</option>)}

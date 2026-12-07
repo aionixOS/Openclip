@@ -53,10 +53,10 @@ export default function ProductionPage() {
 
     const startNow = async () => {
         setBusy(true);
-        setNotice("Looking for new videos on every active channel…");
+        setNotice("Looking for new flowers on every active channel…");
         try {
             const r = await runNow();
-            setNotice(r.queued ? `Queued ${r.queued} job${r.queued === 1 ? "" : "s"}. ${r.summary.join(" · ")}` : `Nothing new to clip. ${r.summary.join(" · ")}`);
+            setNotice(r.queued ? `Queued ${r.queued} job${r.queued === 1 ? "" : "s"}. ${r.summary.join(" · ")}` : `Nothing new to cut. ${r.summary.join(" · ")}`);
             load();
         } catch (e) { setError((e as Error).message); setNotice(""); } finally { setBusy(false); }
     };
@@ -72,7 +72,7 @@ export default function ProductionPage() {
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader
                 title="Production"
-                subtitle="Nightly clip production across all active channels."
+                subtitle="Nightly petal cutting across all active channels."
                 actions={<button onClick={startNow} disabled={busy} className={btnPrimary}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} Run now</button>}
             />
             {error && <ErrorBanner message={error} onRetry={load} />}
@@ -92,7 +92,7 @@ export default function ProductionPage() {
                                 Start time
                                 <input type="time" value={cfg.time} onChange={(e) => setCfg({ ...cfg, time: e.target.value })} className={fieldCls} />
                             </label>
-                            <p className="text-xs text-slate-500">Videos per night, clips per video and live recording are set per channel. The Mac must be awake and OpenClip running at this time.</p>
+                            <p className="text-xs text-slate-500">Flowers per night, petals per flower and live recording are set per channel. The Mac must be awake and Content Garden running at this time.</p>
                             <button onClick={saveCfg} disabled={!dirty || busy} className={btnGhost}>Save schedule</button>
                         </div>
                     ) : <div className="h-32 animate-pulse rounded-xl bg-white/[0.04]" />}
@@ -159,10 +159,10 @@ export default function ProductionPage() {
                 <table className="w-full min-w-[760px] text-sm">
                     <thead>
                         <tr className="border-b border-white/[0.06] text-left text-[11px] uppercase tracking-wider text-slate-500">
-                            <th className="px-5 py-3 font-semibold">Video</th>
+                            <th className="px-5 py-3 font-semibold">Flower</th>
                             <th className="px-3 py-3 font-semibold">Channel</th>
                             <th className="px-3 py-3 font-semibold">Status</th>
-                            <th className="px-3 py-3 text-right font-semibold">Clips</th>
+                            <th className="px-3 py-3 text-right font-semibold">Petals</th>
                             <th className="px-3 py-3 font-semibold">Queued</th>
                             <th className="px-5 py-3" />
                         </tr>
