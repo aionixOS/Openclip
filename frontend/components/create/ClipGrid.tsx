@@ -14,7 +14,7 @@ export function ClipGrid({ clips, baseUrl, loading = false }: ClipGridProps) {
         return (
             <div className="w-full mt-12 animate-in fade-in slide-in-from-bottom-8 duration-700">
                 <h2 className="text-2xl font-bold mb-6 flex items-center gap-2 text-[var(--foreground)]">
-                    Generating Clips
+                    Cutting Petals
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {[1, 2, 3].map((i) => (
@@ -48,7 +48,7 @@ export function ClipGrid({ clips, baseUrl, loading = false }: ClipGridProps) {
     return (
         <div className="w-full mt-12 animate-in fade-in slide-in-from-bottom-8 duration-700">
             <h2 className="text-2xl font-bold mb-6 flex items-center gap-2 text-[var(--foreground)]">
-                Generated Clips
+                Petals
                 <span className="text-sm font-normal text-gray-500 bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 rounded-full">
                     {clips.length}
                 </span>

@@ -11,7 +11,7 @@ export function SettingsWarning() {
                     <AlertTriangle className="h-5 w-5 flex-shrink-0" />
                     <div>
                         <p className="font-semibold text-sm">No LLM configured</p>
-                        <p className="text-xs text-yellow-500/80">AI clip detection requires an API key.</p>
+                        <p className="text-xs text-yellow-500/80">AI petal detection requires an API key.</p>
                     </div>
                 </div>
                 <Link

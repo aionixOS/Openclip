@@ -4,8 +4,8 @@ import { Suspense } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 
 export const metadata: Metadata = {
-  title: "OpenClip — Turn YouTube videos into viral clips",
-  description: "AI-powered local-first video clipping. Extract highlights, add captions, and resize for TikTok, Reels, and Shorts.",
+  title: "Content Garden — Grow petals from your flowers",
+  description: "A local-first garden for your videos. Cut petals from each flower, add captions, and tend them until they bloom on Reels and Shorts.",
 };
 
 export default function RootLayout({

@@ -1,6 +1,10 @@
 [![Watch the video](https://img.youtube.com/vi/2z7CT3J_25M/maxresdefault.jpg)](https://www.youtube.com/watch?v=2z7CT3J_25M)
 
-# OpenClip by AIONIX
+<img src="frontend/public/logo-wordmark.svg" alt="Content Garden" width="360">
+
+# Content Garden
+
+A personal fork of [OpenClip by AIONIX](https://github.com/aionixos/openclip) (MIT). Here videos are **flowers** and the clips cut from them are **petals**. Only the name the user sees changed: API routes, the database (`openclip.db`), tokens and cookies keep their OpenClip names. The rest of this README is OpenClip's.
 
 ![OpenClip Dashboard Preview](frontend/public/screenshot.png)
 

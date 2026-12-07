@@ -80,7 +80,7 @@ function WhyPanel({ clip, onChanged }: { clip: LibraryClip; onChanged: (c: Libra
             <h2 className="mb-2 text-sm font-semibold text-white">Why this moment</h2>
             {clip.reason && <p className="mb-2 text-sm text-slate-200">{clip.reason}</p>}
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-                {row("Strategy", clip.strategy === "chilled" ? "Chilled Clips (moment-first)" : "Streamer clips")}
+                {row("Strategy", clip.strategy === "chilled" ? "Chilled Clips (moment-first)" : "Streamer petals")}
                 {row("Moment", clip.moment_type?.replace(/_/g, " "))}
                 {row("Score", clip.moment_score != null ? `${clip.moment_score.toFixed(1)} / 10` : clip.viral_score != null ? `${clip.viral_score} / 10 (model)` : null)}
                 {row("Breakdown", Object.keys(clip.scores ?? {}).length ? Object.entries(clip.scores).map(([k, v]) => `${k} ${v}`).join(" · ") : null)}
@@ -91,7 +91,7 @@ function WhyPanel({ clip, onChanged }: { clip: LibraryClip; onChanged: (c: Libra
                     notes.dead_air_removed_s ? `${notes.dead_air_removed_s}s dead air cut` : null].filter(Boolean).join(" · ") : null)}
                 {row("Effects", ((notes.effects as { t: number; type: string; name?: string; d?: number }[] | undefined) ?? [])
                     .map((e) => `${e.type === "emoji" ? e.name : e.type === "sfx" ? `${e.name} sound` : e.type === "insert" ? `insert ${e.name}` : e.type === "caption" ? e.name : `${e.type}${e.d ? ` ${e.d}s` : ""}`} at ${e.t.toFixed(1)}s`).join(" · ") || null)}
-                {row("Review", clip.review_verdict && `${clip.review_verdict.verdict}${clip.review_verdict.current ? "" : " (clip changed since; review again)"} · ${clip.review_verdict.reasons.join(" · ")} · ${clip.review_verdict.by}`)}
+                {row("Review", clip.review_verdict && `${clip.review_verdict.verdict}${clip.review_verdict.current ? "" : " (petal changed since; review again)"} · ${clip.review_verdict.reasons.join(" · ")} · ${clip.review_verdict.by}`)}
                 {row("Quality check", (() => {
                     const q = notes.qa as { ok: boolean; findings: { level: string; message: string }[] } | undefined;
                     if (!q) return null;
@@ -279,8 +279,8 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
                         {clip.channel_name ?? "No channel"} · {fmtDuration(clip.duration)} · {fmtDate(clip.created_at)}
                     </span>
                     <div className="ml-auto flex items-center gap-1">
-                        <button disabled={!onPrev} onClick={onPrev} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Previous clip (←)"><ChevronLeft className="h-4 w-4" /></button>
-                        <button disabled={!onNext} onClick={onNext} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Next clip (→)"><ChevronRight className="h-4 w-4" /></button>
+                        <button disabled={!onPrev} onClick={onPrev} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Previous petal (←)"><ChevronLeft className="h-4 w-4" /></button>
+                        <button disabled={!onNext} onClick={onNext} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Next petal (→)"><ChevronRight className="h-4 w-4" /></button>
                         <button onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close (Esc)"><X className="h-4 w-4" /></button>
                     </div>
                 </div>
@@ -292,7 +292,7 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
                             {clip.file_exists ? (
                                 <video key={clip.id} src={videoUrl(clip.id)} controls autoPlay playsInline className="aspect-[9/16] w-full bg-black object-contain" />
                             ) : (
-                                <div className="flex aspect-[9/16] items-center justify-center p-6 text-center text-sm text-rose-300">Video file is missing on disk</div>
+                                <div className="flex aspect-[9/16] items-center justify-center p-6 text-center text-sm text-rose-300">Petal file is missing on disk</div>
                             )}
                         </div>
                         <button onClick={reveal} disabled={!clip.file_exists} className={`${btnGhost} w-full`}>
@@ -327,7 +327,7 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
                         <section>
                             <h2 className="mb-3 text-sm font-semibold text-white">Review</h2>
                             {clip.approval_problems?.length > 0 && clip.review_status !== "ready" && (
-                                <ul className="mb-3 flex flex-col gap-1 rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200 ring-1 ring-inset ring-rose-400/20" aria-label="Why this clip can't be approved">
+                                <ul className="mb-3 flex flex-col gap-1 rounded-xl bg-rose-500/10 p-3 text-xs text-rose-200 ring-1 ring-inset ring-rose-400/20" aria-label="Why this petal can't be approved">
                                     {clip.approval_problems.map((p) => <li key={p} className="flex gap-1.5"><X className="mt-0.5 h-3 w-3 flex-none" />{p}</li>)}
                                 </ul>
                             )}
@@ -352,7 +352,7 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
 
                         <section>
                             <h2 className="mb-1 text-sm font-semibold text-white">Uploads</h2>
-                            <p className="mb-3 text-xs text-slate-500">One record per channel you upload to. Approving a clip schedules it into each channel&apos;s next free posting time.</p>
+                            <p className="mb-3 text-xs text-slate-500">One record per channel you upload to. Approving a petal schedules it into each channel&apos;s next free posting time.</p>
                             <div className="flex flex-col gap-2">
                                 {destinations.length === 0 && <p className="text-sm text-slate-400">Add the channel you upload to below.</p>}
                                 {destinations.map((d) => <PublicationRow key={d.id} clip={clip} dest={d} onSaved={onChanged} />)}

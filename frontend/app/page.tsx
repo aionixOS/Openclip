@@ -8,7 +8,7 @@ import { readiness } from "@/lib/readiness";
 import { PageHeader, ErrorBanner, card } from "@/components/library/ui";
 
 const READINESS = {
-    low: { label: "Needs clips", cls: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
+    low: { label: "Needs petals", cls: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
     ok: { label: "Enough for today", cls: "bg-amber-500/15 text-amber-300 ring-amber-400/30" },
     full: { label: "Well stocked", cls: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30" },
 };
@@ -78,7 +78,7 @@ export default function DashboardPage() {
                     {/* Stats */}
                     <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                         <Stat label="Active channels" value={d.active_channels} icon={Tv} accent="bg-white/5 text-slate-300" href="/channels" />
-                        <Stat label="Total clips" value={d.total_clips} icon={Film} accent="bg-white/5 text-slate-300" href="/library" />
+                        <Stat label="Total petals" value={d.total_clips} icon={Film} accent="bg-white/5 text-slate-300" href="/library" />
                         <Stat label="Ready to publish" value={d.totals.ready} icon={Sparkles} accent="bg-violet-500/15 text-violet-300" href="/library?status=ready" />
                         <Stat label="Awaiting review" value={d.totals.generated} icon={Clock} accent="bg-slate-500/15 text-slate-300" href="/library?status=generated" />
                         <Stat label="Uploaded" value={d.totals.uploaded + d.totals.scheduled} icon={Send} accent="bg-sky-500/15 text-sky-300" href="/library?status=uploaded" />

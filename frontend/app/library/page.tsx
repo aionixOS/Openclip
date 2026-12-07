@@ -39,7 +39,7 @@ function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; sel
             <button
                 onClick={onToggle}
                 aria-pressed={selected}
-                aria-label={selected ? "Deselect clip" : "Select clip"}
+                aria-label={selected ? "Deselect petal" : "Select petal"}
                 className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md ring-1 transition ${selected ? "bg-primary ring-primary opacity-100" : "bg-black/50 ring-white/30 opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
             >
                 {selected && <Check className="h-4 w-4 text-white" />}
@@ -92,7 +92,7 @@ function LibraryInner() {
         try {
             setClips(await listClips(JSON.parse(key)));
         } catch (e) {
-            setError(`Couldn't load clips: ${(e as Error).message}. Is the backend running?`);
+            setError(`Couldn't load petals: ${(e as Error).message}. Is the backend running?`);
         }
     }, [key]);
 
@@ -118,7 +118,7 @@ function LibraryInner() {
             const r = await bulkStatus([...selected], s);
             const skipped = Object.entries(r.skipped ?? {});
             setSelected(new Set(skipped.map(([id]) => id))); // leave the refused ones selected
-            if (skipped.length) setError(`${skipped.length} clip(s) not approved: ${skipped[0][1].join("; ")}${skipped.length > 1 ? " …" : ""}`);
+            if (skipped.length) setError(`${skipped.length} petal(s) not approved: ${skipped[0][1].join("; ")}${skipped.length > 1 ? " …" : ""}`);
             await load();
         } catch (e) {
             setError(`Bulk update failed: ${(e as Error).message}`);
@@ -130,12 +130,12 @@ function LibraryInner() {
     // One person's click approves what the review recommended; bulk-status still runs every approval and rights check.
     const recommended = useMemo(() => (clips ?? []).filter((c) => c.recommended), [clips]);
     const approveRecommended = async () => {
-        if (!window.confirm(`Approve ${recommended.length} recommended clip(s)?\n\n${recommended.map((c) => `• ${c.title}`).join("\n")}`)) return;
+        if (!window.confirm(`Approve ${recommended.length} recommended petal(s)?\n\n${recommended.map((c) => `• ${c.title}`).join("\n")}`)) return;
         setBusy(true);
         try {
             const r = await bulkStatus(recommended.map((c) => c.id), "ready");
             const skipped = Object.entries(r.skipped ?? {});
-            if (skipped.length) setError(`${skipped.length} clip(s) not approved: ${skipped[0][1].join("; ")}${skipped.length > 1 ? " …" : ""}`);
+            if (skipped.length) setError(`${skipped.length} petal(s) not approved: ${skipped[0][1].join("; ")}${skipped.length > 1 ? " …" : ""}`);
             await load();
         } catch (e) {
             setError(`Approval failed: ${(e as Error).message}`);
@@ -155,8 +155,8 @@ function LibraryInner() {
     return (
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader
-                title="Library"
-                subtitle={clips ? `${clips.length} clip${clips.length === 1 ? "" : "s"}${anyFilter ? " match your filters" : ""}` : "Loading clips…"}
+                title="Garden"
+                subtitle={clips ? `${clips.length} petal${clips.length === 1 ? "" : "s"}${anyFilter ? " match your filters" : ""}` : "Loading petals…"}
                 actions={recommended.length > 0 && (
                     <button disabled={busy} onClick={approveRecommended} className={btnPrimary} title={recommended.map((c) => c.title).join("\n")}>
                         <Check className="h-4 w-4" /> Approve recommended ({recommended.length})
@@ -179,7 +179,7 @@ function LibraryInner() {
                             }}
                             placeholder="Search titles, descriptions, hashtags…"
                             className={`${inputCls} pl-9`}
-                            aria-label="Search clips"
+                            aria-label="Search petals"
                         />
                     </div>
                     <select value={filters.channel} onChange={(e) => setParam({ channel: e.target.value })} className={fieldCls} aria-label="Filter by channel">
@@ -223,7 +223,7 @@ function LibraryInner() {
             ) : visible.length === 0 && !error ? (
                 <div className="flex flex-col items-center justify-center rounded-2xl bg-white/[0.02] py-24 text-center ring-1 ring-inset ring-white/[0.06]">
                     <Film className="mb-3 h-10 w-10 text-slate-600" />
-                    <p className="font-semibold text-white">{anyFilter ? "No clips match these filters" : "No clips yet"}</p>
+                    <p className="font-semibold text-white">{anyFilter ? "No petals match these filters" : "No petals yet"}</p>
                     <p className="mt-1 text-sm text-slate-400">{anyFilter ? "Try clearing a filter." : "Tonight's production run will fill this up."}</p>
                 </div>
             ) : (

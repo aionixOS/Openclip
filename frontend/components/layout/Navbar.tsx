@@ -28,12 +28,12 @@ export function Navbar() {
                 <div className="flex items-center gap-10">
                     <Link href="/" className="flex items-center gap-3">
                         <div className="flex h-10 w-10 items-center justify-center rounded-xl overflow-hidden flex-shrink-0">
-                            <img src="/logo.png" alt="OpenClip logo" className="h-full w-full object-contain" />
+                            <img src="/logo.svg" alt="Content Garden logo" className="h-full w-full object-contain" />
                         </div>
-                        <span className="text-xl font-bold tracking-tight text-white">OpenClip</span>
+                        <span className="text-xl font-bold tracking-tight text-white">Content Garden</span>
                     </Link>
                     <nav className="hidden md:flex items-center gap-6">
-                        {[["/", "Dashboard"], ["/library", "Library"], ["/originals", "Originals"], ["/channels", "Channels"], ["/production", "Production"], ["/projects", "Projects"]].map(([href, label]) => (
+                        {[["/", "Dashboard"], ["/library", "Garden"], ["/originals", "Flowers"], ["/channels", "Channels"], ["/production", "Production"], ["/projects", "Projects"]].map(([href, label]) => (
                             <Link key={href} href={href} className={`text-sm font-medium transition-colors ${(href === "/" ? pathname === "/" : pathname.startsWith(href)) ? "text-white" : "text-slate-400 hover:text-white"}`}>
                                 {label}
                             </Link>
@@ -46,7 +46,7 @@ export function Navbar() {
                         <svg className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
                         <input
                             className="w-full rounded-full bg-white/5 border border-white/10 py-2 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:border-primary focus:outline-none transition-all"
-                            placeholder="Search clips..."
+                            placeholder="Search petals..."
                             type="text"
                             value={searchValue}
                             onChange={handleSearch}

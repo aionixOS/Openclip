@@ -77,9 +77,9 @@ function RightsEditor({ c, onSaved }: { c: Channel; onSaved: () => void }) {
                     : ok && <span className="truncate text-slate-500" title={c.usage_rights_evidence}>{c.usage_rights_evidence}</span>}
                 <button type="button" onClick={() => setOpen(!open)} className="ml-auto text-slate-400 hover:text-white">{open ? "Cancel" : "Record rights"}</button>
             </div>
-            {!ok && <p className="mt-1 text-slate-500">Clips of this creator can&apos;t be approved or published until usage rights are recorded.</p>}
+            {!ok && <p className="mt-1 text-slate-500">Petals of this creator can&apos;t be approved or published until usage rights are recorded.</p>}
             {c.usage_rights === "campaign" && terms && (
-                <p className="mt-1 text-slate-500">Only clips from sources matching this campaign&apos;s scope are covered; uploads carry {"\u201c"}#Ad{"\u201d"} at the start, in the description and YouTube&apos;s paid-promotion flag. Submit each link to the campaign within 30 minutes of it going public.</p>
+                <p className="mt-1 text-slate-500">Only petals from flowers matching this campaign&apos;s scope are covered; uploads carry {"\u201c"}#Ad{"\u201d"} at the start, in the description and YouTube&apos;s paid-promotion flag. Submit each link to the campaign within 30 minutes of it going public.</p>
             )}
             {open && (
                 <form onSubmit={save} className="mt-2 flex flex-col gap-2">
@@ -118,7 +118,7 @@ function RightsEditor({ c, onSaved }: { c: Channel; onSaved: () => void }) {
                             </label>
                             <label className="flex items-center gap-1.5 text-slate-300">
                                 <input type="checkbox" checked={camp.rules_checked} onChange={(e) => setC("rules_checked", e.target.checked)} />
-                                I&apos;ve read the full rules and the reference files, and these clips can meet them
+                                I&apos;ve read the full rules and the reference files, and these petals can meet them
                             </label>
                         </>
                     ) : (
@@ -183,14 +183,14 @@ function ChannelForm({ initial, captionStyles, destinations, routes, onCancel, o
                         <input required value={f.youtube_url} onChange={(e) => set("youtube_url", e.target.value)} placeholder="https://www.youtube.com/@…" className={`${inputCls} mt-1`} />
                     </label>
                     <label className="text-xs text-slate-400 sm:col-span-2">Title filter (regex, case-insensitive)
-                        <input value={f.title_filter} onChange={(e) => set("title_filter", e.target.value)} placeholder="gta|grand theft  (empty = every video)" className={`${inputCls} mt-1 font-mono`} />
+                        <input value={f.title_filter} onChange={(e) => set("title_filter", e.target.value)} placeholder="gta|grand theft  (empty = every flower)" className={`${inputCls} mt-1 font-mono`} />
                     </label>
                     <label className="text-xs text-slate-400 sm:col-span-2">Exclude filter (regex)
                         <input value={f.exclude_filter} onChange={(e) => set("exclude_filter", e.target.value)} placeholder="trailer|reaction" className={`${inputCls} mt-1 font-mono`} />
-                        <span className="mt-1 block text-[11px] text-slate-500">Videos whose title matches are never clipped. Trailers are someone else&apos;s footage and get claimed.</span>
+                        <span className="mt-1 block text-[11px] text-slate-500">Flowers whose title matches are never cut. Trailers are someone else&apos;s footage and get claimed.</span>
                     </label>
                     <fieldset className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/[0.08] sm:col-span-2">
-                        <legend className="px-1 text-xs text-slate-400">Post clips to</legend>
+                        <legend className="px-1 text-xs text-slate-400">Post petals to</legend>
                         {destinations.length === 0 && <p className="text-xs text-slate-500">Add an upload channel below first.</p>}
                         <div className="flex flex-col gap-2">
                             {destinations.map((d) => (
@@ -214,11 +214,11 @@ function ChannelForm({ initial, captionStyles, destinations, routes, onCancel, o
                             ))}
                         </div>
                         <span className="mt-2 block text-[11px] text-slate-500">
-                            Each channel picks its own moments from this source. Use &quot;.&quot; in &quot;only titles&quot; to take every video, e.g. Chilled Clips: only <code>.</code>, skip <code>gta|grand theft</code>.
+                            Each channel picks its own moments from this source. Use &quot;.&quot; in &quot;only titles&quot; to take every flower, e.g. Chilled Clips: only <code>.</code>, skip <code>gta|grand theft</code>.
                         </span>
                     </fieldset>
-                    {num("max_videos_per_run", "Videos per night", "Newest unprocessed videos taken each run", 50)}
-                    {num("clips_per_video", "Clips per video", "Top-scored moments kept per video", 20)}
+                    {num("max_videos_per_run", "Flowers per night", "Newest uncut flowers taken each run", 50)}
+                    {num("clips_per_video", "Petals per flower", "Top-scored moments kept per flower", 20)}
                     <label className="text-xs text-slate-400">Caption style
                         <select value={f.caption_style} onChange={(e) => set("caption_style", e.target.value)} className={`${inputCls} mt-1`}>
                             <option value="none" className="bg-slate-900">No captions</option>
@@ -231,7 +231,7 @@ function ChannelForm({ initial, captionStyles, destinations, routes, onCancel, o
                     <div className="flex items-center justify-between gap-4 rounded-xl bg-white/[0.03] p-3 ring-1 ring-inset ring-white/[0.08] sm:col-span-2">
                         <div>
                             <p className="text-sm font-semibold text-white">Record live streams</p>
-                            <p className="text-xs text-slate-500">If the channel is live when production starts, clip its most recent minutes.</p>
+                            <p className="text-xs text-slate-500">If the channel is live when production starts, cut petals from its most recent minutes.</p>
                         </div>
                         <Toggle checked={f.record_live} onChange={(v) => set("record_live", v)} label="Record live streams" />
                     </div>
@@ -244,8 +244,8 @@ function ChannelForm({ initial, captionStyles, destinations, routes, onCancel, o
                         <Toggle checked={f.active} onChange={(v) => set("active", v)} label="Channel active" />
                     </div>
                     <label className="text-xs text-slate-400 sm:col-span-2">Copy style
-                        <textarea value={f.copy_style} onChange={(e) => set("copy_style", e.target.value)} rows={6} placeholder="Guide for titles, hooks, descriptions and hashtags. Empty = OpenClip's default copy." className={`${inputCls} mt-1 font-mono text-xs leading-relaxed`} />
-                        <span className="mt-1 block text-[11px] text-slate-500">Used for every new clip from this channel. Clips are written in a fan's voice, never as the streamer.</span>
+                        <textarea value={f.copy_style} onChange={(e) => set("copy_style", e.target.value)} rows={6} placeholder="Guide for titles, hooks, descriptions and hashtags. Empty = Content Garden's default copy." className={`${inputCls} mt-1 font-mono text-xs leading-relaxed`} />
+                        <span className="mt-1 block text-[11px] text-slate-500">Used for every new petal from this channel. Petals are written in a fan's voice, never as the streamer.</span>
                     </label>
                     <label className="text-xs text-slate-400 sm:col-span-2">Notes
                         <textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} rows={2} className={`${inputCls} mt-1 resize-none`} />
@@ -282,7 +282,7 @@ export default function ChannelsPage() {
             setStrats(st);
             setPub(ps);
             const q = new URLSearchParams(window.location.search); // back from Google's consent screen
-            if (q.get("connected")) setNotice("YouTube connected. Approved clips for this channel will now upload on schedule.");
+            if (q.get("connected")) setNotice("YouTube connected. Approved petals for this channel will now upload on schedule.");
             if (q.get("youtube_error")) setError(`YouTube connection failed: ${q.get("youtube_error")}`);
             if (q.get("youtube_error")) return;
             if (!q.get("youtube_error")) setError("");
@@ -327,7 +327,7 @@ export default function ChannelsPage() {
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader
                 title="Channels"
-                subtitle="Creators you clip from. Each one has its own folder, settings and history."
+                subtitle="Creators whose flowers you cut petals from. Each one has its own folder, settings and history."
                 actions={<button onClick={() => setEditing("new")} className={btnPrimary}><Plus className="h-4 w-4" /> Add channel</button>}
             />
             {error && <ErrorBanner message={error} onRetry={load} />}
@@ -358,7 +358,7 @@ export default function ChannelsPage() {
                         <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
                             <dt className="text-slate-500">Posts to</dt><dd className="truncate text-slate-300">{routes.filter((r) => r.channel_id === c.id).map((r) => destinations.find((d) => d.id === r.destination_id)?.name).join(", ") || "nowhere yet"}</dd>
                             <dt className="text-slate-500">Title filter</dt><dd className="truncate font-mono text-slate-300">{c.title_filter || "any title"}</dd>
-                            <dt className="text-slate-500">Per night</dt><dd className="text-slate-300">{c.max_videos_per_run} videos × {c.clips_per_video} clips</dd>
+                            <dt className="text-slate-500">Per night</dt><dd className="text-slate-300">{c.max_videos_per_run} flowers × {c.clips_per_video} petals</dd>
                             <dt className="text-slate-500">Output folder</dt><dd className="truncate font-mono text-slate-300" title={c.output_dir}>{c.output_dir}</dd>
                         </dl>
                         <RightsEditor key={`${c.id}${c.usage_rights_at}`} c={c} onSaved={load} />
@@ -367,7 +367,7 @@ export default function ChannelsPage() {
             </div>
 
             <h2 className="mb-1 mt-12 text-lg font-semibold text-white">Upload channels</h2>
-            <p className="mb-4 text-sm text-slate-400">Your channels that clips get uploaded to. Each clip tracks its status on each of these separately.</p>
+            <p className="mb-4 text-sm text-slate-400">Your channels that petals get uploaded to. Each petal tracks its status on each of these separately.</p>
             {notice && <p role="status" className="mb-3 rounded-xl bg-emerald-500/10 px-4 py-2 text-sm text-emerald-200 ring-1 ring-inset ring-emerald-400/20">{notice}</p>}
             {pub && !pub.client_configured && (
                 <div className="mb-3 rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-100 ring-1 ring-inset ring-amber-400/20">
@@ -391,7 +391,7 @@ export default function ChannelsPage() {
                                 : <span className="ml-2 text-xs text-slate-500">○ not connected</span>}
                         </div>
                         <label className="ml-auto flex items-center gap-2 text-xs text-slate-500">Strategy
-                            <select value={d.strategy} onChange={(e) => saveDest(d, { strategy: e.target.value })} className={`${inputCls} !w-auto text-xs`} aria-label={`Clip strategy for ${d.name}`}>
+                            <select value={d.strategy} onChange={(e) => saveDest(d, { strategy: e.target.value })} className={`${inputCls} !w-auto text-xs`} aria-label={`Petal strategy for ${d.name}`}>
                                 {strats.map((s) => <option key={s.key} value={s.key} className="bg-slate-900">{s.label}</option>)}
                             </select>
                         </label>
@@ -401,9 +401,9 @@ export default function ChannelsPage() {
                         </label>
                         <input key={d.timezone} defaultValue={d.timezone} onBlur={(e) => saveDest(d, { timezone: e.target.value.trim() })} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                             className={`${inputCls} !w-32 font-mono text-xs`} aria-label={`Timezone for ${d.name}`} title="Timezone for posting times" />
-                        <span className="flex items-center gap-2 text-xs text-slate-500" title="Creative Studio may deliver finished videos to this channel; each still needs your approval on the Originals page">Originals
-                            <Toggle checked={!!d.allow_original} onChange={(v) => saveOriginals(d, v, !!d.monetised)} label={`Accept Creative Studio originals on ${d.name}`} /></span>
-                        <span className="flex items-center gap-2 text-xs text-slate-500" title="A monetised channel refuses originals that aren't cleared for commercial use">Monetised
+                        <span className="flex items-center gap-2 text-xs text-slate-500" title="Creative Studio may deliver finished flowers to this channel; each still needs your approval on the Flowers page">Flowers
+                            <Toggle checked={!!d.allow_original} onChange={(v) => saveOriginals(d, v, !!d.monetised)} label={`Accept Creative Studio flowers on ${d.name}`} /></span>
+                        <span className="flex items-center gap-2 text-xs text-slate-500" title="A monetised channel refuses flowers that aren't cleared for commercial use">Monetised
                             <Toggle checked={!!d.monetised} onChange={(v) => saveOriginals(d, !!d.allow_original, v)} label={`${d.name} is monetised`} /></span>
                         {d.platform !== "youtube"
                             ? (d.ig_username

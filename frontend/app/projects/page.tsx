@@ -128,7 +128,7 @@ function Dashboard() {
                         </span>
                         <h1 className="mb-5 text-4xl font-bold leading-[1.1] tracking-tight text-white lg:text-5xl">
                             Turn any YouTube video into{" "}
-                            <span className="text-gradient">viral clips</span>
+                            <span className="text-gradient">viral petals</span>
                         </h1>
                         <p className="mb-8 text-base text-slate-300 max-w-lg">
                             Automatically extract highlights, add captions, and resize for TikTok, Reels, and Shorts.
@@ -166,7 +166,7 @@ function Dashboard() {
                     <div className="hidden lg:absolute lg:block right-0 top-0 bottom-0 w-[38%] pointer-events-none overflow-hidden" style={{ position: "absolute" }}>
                         <img
                             src="/hero-character.png"
-                            alt="OpenClip mascot"
+                            alt="Content Garden mascot"
                             className="absolute bottom-0 right-0 w-full h-auto select-none"
                             style={{ maxHeight: "115%", objectFit: "contain", objectPosition: "bottom right" }}
                         />
@@ -258,7 +258,7 @@ function Dashboard() {
                                         </h3>
                                         <p className="mt-0.5 text-xs text-slate-500">
                                             {formatTimeAgo(project.created_at)}
-                                            {project.clip_count ? ` • ${project.clip_count} clips` : ""}
+                                            {project.clip_count ? ` • ${project.clip_count} petals` : ""}
                                         </p>
                                     </div>
                                     <button

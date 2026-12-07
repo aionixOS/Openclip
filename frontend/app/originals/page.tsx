@@ -166,7 +166,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                 </div>
                 {rejecting && REJECTABLE.includes(p.status) && (
                     <div className="space-y-3 rounded-xl bg-rose-500/[0.06] p-3 ring-1 ring-inset ring-rose-400/20">
-                        <p className="text-xs text-rose-100">Reject this video for {p.destination_name ?? "this channel"}? It will never be uploaded there, and this can&apos;t be undone.</p>
+                        <p className="text-xs text-rose-100">Reject this flower for {p.destination_name ?? "this channel"}? It will never be uploaded there, and this can&apos;t be undone.</p>
                         <Field label="Reason (optional)">
                             <input value={reason} maxLength={1000} disabled={busy} onChange={(e) => setReason(e.target.value)} className={inputCls} />
                         </Field>
@@ -193,7 +193,7 @@ export default function OriginalsPage() {
 
     return (
         <main className="mx-auto max-w-7xl px-6 py-10 lg:px-20">
-            <PageHeader title="Originals" subtitle="Finished videos from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
+            <PageHeader title="Flowers" subtitle="Finished flowers from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
                 actions={<label className="flex items-center gap-2 text-sm text-slate-400"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show all</label>} />
             {error && <ErrorBanner message={error} onRetry={load} />}
             {items && shown.length === 0 && <p className="text-sm text-slate-500">{all ? "No deliveries yet." : "Nothing is waiting for approval."}</p>}

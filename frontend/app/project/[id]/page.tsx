@@ -18,10 +18,10 @@ function getYouTubeId(url: string) {
 }
 
 const STAGE_LABEL: Record<string, string> = {
-    downloading: "Downloading video…",
+    downloading: "Downloading flower…",
     transcribing: "Extracting captions…",
     analyzing: "AI analyzing…",
-    processing: "Cutting clips…",
+    processing: "Cutting petals…",
     done: "Complete",
     error: "Failed",
 };
@@ -143,7 +143,7 @@ export default function ProjectPage() {
                             ) : (
                                 <div className="flex flex-col items-center gap-2 text-slate-600">
                                     <svg className="h-12 w-12" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                                    <p className="text-sm">No video available</p>
+                                    <p className="text-sm">No flower available</p>
                                 </div>
                             )}
                         </div>
@@ -189,7 +189,7 @@ export default function ProjectPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {[
                         { label: "Status", val: project.status.charAt(0).toUpperCase() + project.status.slice(1) },
-                        { label: "Clips", val: `${project.clips?.length || 0} generated` },
+                        { label: "Petals", val: `${project.clips?.length || 0} generated` },
                         { label: "Source", val: ytId ? `YouTube: ${ytId}` : "Unknown" },
                         { label: "Created", val: new Date(project.created_at).toLocaleDateString() },
                     ].map(({ label, val }) => (
@@ -211,7 +211,7 @@ export default function ProjectPage() {
                 <div className="p-5 border-b border-white/5 glass-dark flex items-center justify-between">
                     <div className="flex items-center gap-2">
                         <svg className="h-5 w-5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3l14 9-14 9V3z"/></svg>
-                        <h3 className="font-bold text-white">Generated Clips</h3>
+                        <h3 className="font-bold text-white">Petals</h3>
                     </div>
                     {project.clips?.length > 0 && (
                         <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-primary/20 text-primary border border-primary/30">
@@ -224,12 +224,12 @@ export default function ProjectPage() {
                     {project.clips?.length === 0 && project.status === "done" ? (
                         <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-600">
                             <svg className="h-10 w-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
-                            <p className="text-sm">No clips generated</p>
+                            <p className="text-sm">No petals cut</p>
                         </div>
                     ) : project.clips?.length === 0 ? (
                         <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-600">
                             <div className="h-6 w-6 rounded-full border-2 border-primary/40 border-t-primary animate-spin" />
-                            <p className="text-sm">Processing clips…</p>
+                            <p className="text-sm">Cutting petals…</p>
                         </div>
                     ) : (
                         project.clips.map((clip, i) => {
@@ -255,7 +255,7 @@ export default function ProjectPage() {
                                         <div>
                                             <div className="flex justify-between items-start gap-1">
                                                 <h4 className="text-xs font-bold text-white line-clamp-2 leading-snug">
-                                                    {clip.title || `Clip ${i + 1}`}
+                                                    {clip.title || `Petal ${i + 1}`}
                                                 </h4>
                                             </div>
                                             {clip.viral_score !== undefined && (
@@ -298,7 +298,7 @@ export default function ProjectPage() {
                             className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-sm font-bold glow-primary transition-all"
                         >
                             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                            Generate More Clips
+                            Cut More Petals
                         </Link>
                     </div>
                 )}
