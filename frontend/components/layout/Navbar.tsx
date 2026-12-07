@@ -30,7 +30,7 @@ export function Navbar() {
                         <div className="flex h-10 w-10 items-center justify-center rounded-xl overflow-hidden flex-shrink-0">
                             <img src="/logo.svg" alt="Content Garden logo" className="h-full w-full object-contain" />
                         </div>
-                        <span className="text-xl font-bold tracking-tight text-white">Content Garden</span>
+                        <span className="whitespace-nowrap text-xl font-bold tracking-tight text-white">Content Garden</span>
                     </Link>
                     <nav className="hidden md:flex items-center gap-6">
                         {[["/", "Dashboard"], ["/library", "Garden"], ["/originals", "Flowers"], ["/channels", "Channels"], ["/trends", "Trends"], ["/production", "Production"], ["/projects", "Projects"]].map(([href, label]) => (
