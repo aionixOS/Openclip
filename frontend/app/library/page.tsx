@@ -8,7 +8,7 @@ import {
     listClips, listChannels, listDestinations, bulkStatus, thumbUrl, videoUrl, fmtDuration, fmtDate,
 } from "@/lib/library";
 import { ClipDrawer } from "@/components/library/ClipDrawer";
-import { StatusChip, PageHeader, ErrorBanner, inputCls, fieldCls, btnGhost, btnPrimary } from "@/components/library/ui";
+import { StatusChip, PageHeader, ErrorBanner, inputCls, fieldCls, btnGhost, btnPrimary, Tabs, EmptyState, Skeleton, useToast, useConfirm } from "@/components/library/ui";
 
 function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; selected: boolean; onToggle: () => void; onOpen: () => void }) {
     const [hover, setHover] = useState(false);
@@ -64,9 +64,9 @@ function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; sel
 // Pending / Published / Rejected, as on Originals; the status chips narrow within the chosen tab.
 // Uploaded (on YouTube, not public yet) counts as published.
 const TABS = {
-    pending: { label: "Budding", statuses: ["generated", "ready", "scheduled", "failed"] as ClipStatus[] },
-    published: { label: "In bloom", statuses: ["uploaded", "published"] as ClipStatus[] },
-    rejected: { label: "Pruned", statuses: ["rejected"] as ClipStatus[] },
+    pending: { label: "Budding", statuses: ["generated", "ready", "scheduled", "failed"] as ClipStatus[], empty: ["Nothing budding", "Tonight's production run cuts new petals into here."] },
+    published: { label: "In bloom", statuses: ["uploaded", "published"] as ClipStatus[], empty: ["Nothing in bloom yet", "Petals land here once they're uploaded."] },
+    rejected: { label: "Pruned", statuses: ["rejected"] as ClipStatus[], empty: ["Nothing pruned", "Petals you reject wait here, and can be brought back."] },
 };
 type Tab = keyof typeof TABS;
 
@@ -89,6 +89,8 @@ function LibraryInner() {
     const [error, setError] = useState("");
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [busy, setBusy] = useState(false);
+    const toast = useToast();
+    const confirm = useConfirm();
     const [search, setSearch] = useState(filters.q);
     const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -140,10 +142,47 @@ function LibraryInner() {
         }
     };
 
+    // Rejecting is reversible, so it happens at once and offers Undo instead of asking first.
+    // Undo puts each petal back to the review status it had (an approval re-runs its checks on the way back).
+    const reject = async () => {
+        const prev = (clips ?? []).filter((c) => selected.has(c.id) && c.review_status !== "rejected");
+        if (!prev.length) return setSelected(new Set());
+        setBusy(true);
+        try {
+            await bulkStatus(prev.map((c) => c.id), "rejected");
+            setSelected(new Set());
+            await load();
+            toast({
+                message: `Pruned ${prev.length} petal${prev.length === 1 ? "" : "s"}.`,
+                action: { label: "Undo", onClick: async () => {
+                    try {
+                        let refused = 0;
+                        for (const s of ["generated", "ready"] as const) {
+                            const ids = prev.filter((c) => c.review_status === s).map((c) => c.id);
+                            if (ids.length) refused += Object.keys((await bulkStatus(ids, s)).skipped ?? {}).length;
+                        }
+                        await load();
+                        if (refused) toast({ tone: "error", message: `${refused} petal(s) stayed pruned: they no longer pass approval.` });
+                        else if (prev.some((c) => c.review_status === "ready")) toast({ message: "Restored. Approved petals were scheduled into the next free slots." });
+                    } catch (e) { toast({ tone: "error", message: `Couldn't undo: ${(e as Error).message}` }); }
+                } },
+            });
+        } catch (e) {
+            setError(`Reject failed: ${(e as Error).message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     // One person's click approves what the review recommended; bulk-status still runs every approval and rights check.
     const recommended = useMemo(() => (clips ?? []).filter((c) => c.recommended), [clips]);
     const approveRecommended = async () => {
-        if (!window.confirm(`Approve ${recommended.length} recommended petal(s)?\n\n${recommended.map((c) => `• ${c.title}`).join("\n")}`)) return;
+        // Approved petals upload on schedule, so this one asks first.
+        if (!await confirm({
+            title: `Approve ${recommended.length} recommended petal${recommended.length === 1 ? "" : "s"}?`,
+            body: <ul className="max-h-48 list-disc overflow-y-auto pl-5">{recommended.map((c) => <li key={c.id}>{c.title}</li>)}</ul>,
+            confirmLabel: "Approve",
+        })) return;
         setBusy(true);
         try {
             const r = await bulkStatus(recommended.map((c) => c.id), "ready");
@@ -164,12 +203,13 @@ function LibraryInner() {
     });
 
     const anyFilter = Object.values(filters).some(Boolean) || status;
+    const clearFilters = () => { setSearch(""); router.replace(tab === "pending" ? "/library" : `/library?tab=${tab}`, { scroll: false }); };
 
     return (
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader
                 title="Garden"
-                subtitle={clips ? `${clips.length} petal${clips.length === 1 ? "" : "s"}${anyFilter ? " match your filters" : ""}` : "Loading petals…"}
+                subtitle={clips ? `${clips.length} petal${clips.length === 1 ? "" : "s"}${anyFilter ? " match your filters" : ""}` : error ? undefined : "Loading petals…"}
                 actions={recommended.length > 0 && (
                     <button disabled={busy} onClick={approveRecommended} className={btnPrimary} title={recommended.map((c) => c.title).join("\n")}>
                         <Check className="h-4 w-4" /> Approve recommended ({recommended.length})
@@ -206,47 +246,27 @@ function LibraryInner() {
                     <input type="date" value={filters.date_from} onChange={(e) => setParam({ from: e.target.value })} className={fieldCls} aria-label="Generated from" />
                     <input type="date" value={filters.date_to} onChange={(e) => setParam({ to: e.target.value })} className={fieldCls} aria-label="Generated until" />
                     {anyFilter && (
-                        <button onClick={() => { setSearch(""); router.replace(tab === "pending" ? "/library" : `/library?tab=${tab}`, { scroll: false }); }} className={`${btnGhost} !px-3`}>
+                        <button onClick={clearFilters} className={`${btnGhost} !px-3`}>
                             <X className="h-4 w-4" /> Clear
                         </button>
                     )}
                 </div>
-                <div className="mt-3 flex gap-2" role="tablist" aria-label="Pending, published or rejected">
-                    {(Object.keys(TABS) as Tab[]).map((t) => (
-                        <button key={t} role="tab" aria-selected={tab === t} onClick={() => setParam({ tab: t === "pending" ? "" : t, status: "" })}
-                            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === t ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5"}`}>
-                            {TABS[t].label} <span className="text-slate-500">{tabCount(t)}</span>
-                        </button>
-                    ))}
-                </div>
-                <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Filter by status">
-                    {(["", ...CLIP_STATUSES.filter((s) => TABS[tab].statuses.includes(s))] as (ClipStatus | "")[]).map((s) => (
-                        <button
-                            key={s || "all"}
-                            role="tab"
-                            aria-selected={status === s}
-                            onClick={() => setParam({ status: s })}
-                            className={`flex-none rounded-full px-3 py-1.5 text-xs font-semibold transition ${status === s ? "bg-white text-black" : "bg-white/5 text-slate-300 hover:bg-white/10"}`}
-                        >
-                            {s ? STATUS_META[s].label : "All"}
-                            <span className={`ml-1.5 ${status === s ? "text-black/50" : "text-slate-500"}`}>{s ? counts[s] ?? 0 : tabCount(tab)}</span>
-                        </button>
-                    ))}
-                </div>
+                <Tabs label="Budding, in bloom or pruned" className="mt-3" value={tab} onChange={(t) => setParam({ tab: t === "pending" ? "" : t, status: "" })}
+                    items={(Object.keys(TABS) as Tab[]).map((t) => ({ id: t, label: TABS[t].label, count: tabCount(t) }))} />
+                <Tabs pills label="Filter by status" className="mt-3" value={status} onChange={(s) => setParam({ status: s })}
+                    items={(["", ...CLIP_STATUSES.filter((s) => TABS[tab].statuses.includes(s))] as (ClipStatus | "")[]).map((s) => ({ id: s, label: s ? STATUS_META[s].label : "All", count: s ? counts[s] ?? 0 : tabCount(tab) }))} />
             </div>
 
             {error && <ErrorBanner message={error} onRetry={load} />}
 
             {clips === null && !error ? (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-                    {Array.from({ length: 10 }).map((_, i) => <div key={i} className="aspect-[9/16] animate-pulse rounded-2xl bg-white/[0.04]" />)}
+                <div role="status" aria-label="Loading petals" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                    {Array.from({ length: 10 }).map((_, i) => <Skeleton key={i} className="aspect-[9/16] rounded-2xl" />)}
                 </div>
             ) : visible.length === 0 && !error ? (
-                <div className="flex flex-col items-center justify-center rounded-2xl bg-white/[0.02] py-24 text-center ring-1 ring-inset ring-white/[0.06]">
-                    <Film className="mb-3 h-10 w-10 text-slate-600" />
-                    <p className="font-semibold text-white">{anyFilter ? "No petals match these filters" : "No petals yet"}</p>
-                    <p className="mt-1 text-sm text-slate-400">{anyFilter ? "Try clearing a filter." : "Tonight's production run will fill this up."}</p>
-                </div>
+                anyFilter
+                    ? <EmptyState icon={Search} title="No petals match these filters" action={<button onClick={clearFilters} className={btnGhost}><X className="h-4 w-4" /> Clear filters</button>}>Try a wider date range or another channel.</EmptyState>
+                    : <EmptyState icon={Film} title={TABS[tab].empty[0]}>{TABS[tab].empty[1]}</EmptyState>
             ) : (
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                     {visible.map((c) => (
@@ -262,7 +282,7 @@ function LibraryInner() {
                         <span className="mr-2 text-sm font-semibold text-white">{selected.size} selected</span>
                         <button disabled={busy} onClick={() => applyBulk("ready")} className={`${btnGhost} !py-1.5 text-xs`}>Mark ready to publish</button>
                         <button disabled={busy} onClick={() => applyBulk("generated")} className={`${btnGhost} !py-1.5 text-xs`}>Mark generated</button>
-                        <button disabled={busy} onClick={() => applyBulk("rejected")} className={`${btnGhost} !py-1.5 text-xs text-rose-300`}>Reject</button>
+                        <button disabled={busy} onClick={reject} className={`${btnGhost} !py-1.5 text-xs !text-red-300 !ring-red-400/30 hover:!bg-red-500/10`}>Reject</button>
                         <button onClick={() => setSelected(new Set(visible.map((c) => c.id)))} className="px-2 text-xs text-slate-400 hover:text-white">Select all {visible.length}</button>
                         <button onClick={() => setSelected(new Set())} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Clear selection"><X className="h-4 w-4" /></button>
                     </div>

@@ -253,7 +253,7 @@ export const retryJob = (id: string) => req<{ success: boolean }>(`/api/producti
 export const STATUS_META: Record<ClipStatus | PublicationStatus, { label: string; dot: string; chip: string }> = {
     generated: { label: "Needs review", dot: "bg-slate-400", chip: "bg-slate-500/15 text-slate-300 ring-slate-400/25" },
     ready: { label: "Approved", dot: "bg-violet-400", chip: "bg-violet-500/15 text-violet-300 ring-violet-400/30" },
-    rejected: { label: "Rejected", dot: "bg-rose-400", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
+    rejected: { label: "Rejected", dot: "bg-slate-500", chip: "bg-white/[0.04] text-slate-400 ring-white/10" },
     not_uploaded: { label: "Not uploaded", dot: "bg-slate-600", chip: "bg-white/5 text-slate-400 ring-white/10" },
     uploaded: { label: "Uploaded", dot: "bg-sky-400", chip: "bg-sky-500/15 text-sky-300 ring-sky-400/30" },
     scheduled: { label: "Scheduled", dot: "bg-amber-400", chip: "bg-amber-500/15 text-amber-300 ring-amber-400/30" },

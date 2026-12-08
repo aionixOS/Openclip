@@ -73,6 +73,16 @@
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
 @keyframes slideIn { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes riseIn { from { transform: translateY(8px); opacity: 0 } to { transform: none; opacity: 1 } }
+/* One focus ring for every control a keyboard reaches; fields keep their own ring (fieldCls). */
+:focus-visible { outline: 2px solid rgb(129 140 248); outline-offset: 2px; }
+/* Press feedback on pointer-down. :where() keeps it at zero specificity, so a button's own transform wins. */
+:where(button:not(:disabled):active) { transform: scale(0.97); }
+
+/* Reduced motion: slides and rises become plain fades, nothing moves, loops stop; colour and opacity still change. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  @keyframes slideIn { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes riseIn { from { opacity: 0 } to { opacity: 1 } }
+  .animate-pulse { animation: none; }
+  *, *::before, *::after { transition-property: opacity, color, background-color, border-color, fill, stroke !important; }
+  :where(button:not(:disabled):active) { transform: none; }
 }

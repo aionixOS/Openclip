@@ -21,15 +21,12 @@ export function getApiBaseUrl(): string {
     return getBaseUrl();
 }
 
+// Failures throw: an unreachable backend must read as an error, not as "no projects" or as default settings
+// (a Settings page that loaded defaults would save them over the real ones).
 export const getProjects = async (): Promise<Project[]> => {
-    try {
-        const res = await apiFetch(`${getBaseUrl()}/api/projects`, { cache: 'no-store' });
-        if (!res.ok) return [];
-        return res.json();
-    } catch {
-        // Backend not running or network error - return empty array
-        return [];
-    }
+    const res = await apiFetch(`${getBaseUrl()}/api/projects`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
 };
 
 export const getProject = async (id: string): Promise<Project & { clips: Clip[] }> => {
@@ -58,29 +55,9 @@ export const deleteProject = async (id: string): Promise<void> => {
 };
 
 export async function getSettings(): Promise<Settings> {
-    try {
-        const res = await apiFetch(`${getBaseUrl()}/api/settings`);
-        if (!res.ok) {
-            // Return default settings if backend returns error
-            return {
-                llm_provider: "openai",
-                llm_model: "gpt-4o",
-                whisper_model: "base",
-                caption_style: "viral_word",
-                has_api_key: false
-            };
-        }
-        return res.json();
-    } catch {
-        // Backend not running - return default settings
-        return {
-            llm_provider: "openai",
-            llm_model: "gpt-4o",
-            whisper_model: "base",
-            caption_style: "viral_word",
-            has_api_key: false
-        };
-    }
+    const res = await apiFetch(`${getBaseUrl()}/api/settings`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
 }
 
 export async function saveSettings(

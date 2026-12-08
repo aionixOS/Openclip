@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Pencil, Plus, RotateCw, X } from "lucide-react";
 import {
     LibraryClip, Destination, PublicationStatus, ReviewStatus, PUBLICATION_STATUSES, STATUS_META,
     videoUrl, revealClip, patchClip, setPublication, createDestination, publishText, fmtDuration, fmtDate, retryPublication,
 } from "@/lib/library";
-import { CopyButton, StatusChip, inputCls, btnPrimary, btnGhost } from "./ui";
+import { CopyButton, StatusChip, inputCls, btnPrimary, btnGhost, useToast } from "./ui";
+import { useFocusTrap } from "@/components/ui/useFocusTrap";
 
 interface Props {
     clip: LibraryClip;
@@ -72,6 +73,7 @@ function EditableField({ clip, field, label, onSaved }: { clip: LibraryClip; fie
 
 /** Why the strategy picked this moment and what the editor did to it. */
 function WhyPanel({ clip, onChanged }: { clip: LibraryClip; onChanged: (c: LibraryClip) => void }) {
+    const toast = useToast();
     const notes = clip.edit_notes ?? {};
     const b = notes.boundaries as number[] | undefined;
     const row = (k: string, v: React.ReactNode) => v ? <><dt className="text-slate-500">{k}</dt><dd className="text-slate-200">{v}</dd></> : null;
@@ -110,7 +112,10 @@ function WhyPanel({ clip, onChanged }: { clip: LibraryClip; onChanged: (c: Libra
                     ))}
                     <label className="mt-1 flex items-center gap-2 text-xs text-slate-300">
                         <input type="checkbox" checked={clip.risk_ack} className="accent-violet-500"
-                            onChange={async (e) => onChanged(await patchClip(clip.id, { risk_ack: e.target.checked }))} />
+                            onChange={async (e) => {
+                                try { onChanged(await patchClip(clip.id, { risk_ack: e.target.checked })); }
+                                catch (x) { toast({ tone: "error", message: `Couldn't save the rights check: ${(x as Error).message}` }); }
+                            }} />
                         I&apos;ve checked the rights for this footage
                     </label>
                 </div>
@@ -231,6 +236,9 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
     const [revealMsg, setRevealMsg] = useState("");
     const [newDest, setNewDest] = useState("");
     const [err, setErr] = useState("");
+    const toast = useToast();
+    const panel = useRef<HTMLDivElement>(null);
+    useFocusTrap(panel);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -247,7 +255,14 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
 
     const setReview = async (s: ReviewStatus) => {
         setErr("");
-        try { onChanged(await patchClip(clip.id, { review_status: s })); } catch (e) { setErr((e as Error).message); }
+        const was = clip.review_status;
+        try {
+            onChanged(await patchClip(clip.id, { review_status: s }));
+            // Rejecting is reversible: it happens at once and offers Undo.
+            if (s === "rejected" && was !== "rejected") toast({ message: "Petal pruned.", action: { label: "Undo", onClick: async () => {
+                try { onChanged(await patchClip(clip.id, { review_status: was })); } catch (e) { toast({ tone: "error", message: `Couldn't undo: ${(e as Error).message}` }); }
+            } } });
+        } catch (e) { setErr((e as Error).message); }
     };
 
     const reveal = async () => {
@@ -272,7 +287,7 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
     return (
         <div className="fixed inset-0 z-[60] flex justify-end" role="dialog" aria-modal="true" aria-label={clip.title}>
             <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-[fadeIn_.15s_ease-out]" onClick={onClose} />
-            <div className="relative flex h-full w-full max-w-5xl flex-col overflow-hidden bg-[#07070c] ring-1 ring-white/10 animate-[slideIn_.2s_cubic-bezier(.2,.8,.2,1)] md:rounded-l-3xl">
+            <div ref={panel} className="relative flex h-full w-full max-w-5xl flex-col overflow-hidden bg-[#07070c] ring-1 ring-white/10 animate-[slideIn_.2s_cubic-bezier(.2,.8,.2,1)] md:rounded-l-3xl">
                 {/* Header */}
                 <div className="flex items-center gap-2 border-b border-white/[0.06] px-4 py-3 sm:px-6">
                     <StatusChip status={clip.status} />
@@ -282,7 +297,7 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
                     <div className="ml-auto flex items-center gap-1">
                         <button disabled={!onPrev} onClick={onPrev} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Previous petal (←)"><ChevronLeft className="h-4 w-4" /></button>
                         <button disabled={!onNext} onClick={onNext} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Next petal (→)"><ChevronRight className="h-4 w-4" /></button>
-                        <button onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close (Esc)"><X className="h-4 w-4" /></button>
+                        <button onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close (Esc)" data-autofocus><X className="h-4 w-4" /></button>
                     </div>
                 </div>
 

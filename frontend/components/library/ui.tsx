@@ -4,6 +4,15 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { STATUS_META, ClipStatus, PublicationStatus } from "@/lib/library";
 
+// The shared pieces live in components/ui; pages import everything from here.
+export { Tabs } from "@/components/ui/Tabs";
+export { Badge, PlatformBadge, TONES } from "@/components/ui/Badge";
+export type { Tone } from "@/components/ui/Badge";
+export { Toggle } from "@/components/ui/Toggle";
+export { EmptyState } from "@/components/ui/EmptyState";
+export { Skeleton, Loading } from "@/components/ui/Skeleton";
+export { useToast, useConfirm } from "@/components/ui/Feedback";
+
 export function StatusChip({ status, className = "" }: { status: ClipStatus | PublicationStatus; className?: string }) {
     const m = STATUS_META[status];
     return (

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Suspense } from "react";
 import { Navbar } from "@/components/layout/Navbar";
+import { FeedbackProvider } from "@/components/ui/Feedback";
 
 export const metadata: Metadata = {
   title: "Content Garden — Grow petals from your flowers",
@@ -16,6 +17,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <body>
+        <FeedbackProvider>
         <div className="relative flex min-h-screen flex-col bg-black">
           {/* Navbar reads useSearchParams; without a Suspense boundary every page fails to prerender */}
           <Suspense fallback={<div className="h-[73px]" />}>
@@ -25,6 +27,7 @@ export default function RootLayout({
             {children}
           </main>
         </div>
+        </FeedbackProvider>
       </body>
     </html>
   );
