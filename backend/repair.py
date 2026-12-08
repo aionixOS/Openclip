@@ -103,6 +103,7 @@ async def repair_clip(clip_id: str, source: Optional[str] = None, source_offset:
         if os.path.exists(clip["abs_path"]) and not os.path.exists(keep):
             shutil.copy2(clip["abs_path"], keep)
         shutil.move(out, clip["abs_path"])
+        await library.mark_uploads_stale(clip_id)
         thumb = clip["abs_path"][:-4] + ".jpg"
         subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-ss", "3", "-i", clip["abs_path"], "-frames:v", "1", "-vf", "scale=360:-1", thumb],
                        capture_output=True)
@@ -170,6 +171,7 @@ async def edit_pass(clip_id: str, fixes: list[str]) -> dict:
         if hook or logo:
             await asyncio.to_thread(brand_file, clip["abs_path"], hook, logo)
             result.update(hook=bool(hook), logo=dest["destination_name"] if logo else None)
+            await library.mark_uploads_stale(clip_id)
     except Exception as e:  # always leave a result, never a pass stuck on "running"
         result["error"] = (str(e) or type(e).__name__)[-300:]
     done = {**({"hook_burned": True} if result.get("hook") else {}), **({"logo_burned": result["logo"]} if result.get("logo") else {})}
