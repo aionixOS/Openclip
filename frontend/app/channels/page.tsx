@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Pencil, Plus, Radio, Trash2, X } from "lucide-react";
 import {
     Channel, ChannelInput, Destination, Route, listChannels, createChannel, updateChannel,
     listDestinations, createDestination, deleteDestination, updateDestination, listRoutes, setRoutes, STATUS_META, RouteFilters,
-    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, connectInstagram, disconnectInstagram, setRights, UsageRights, CampaignInput, CampaignTerms, CampaignPlatform,
+    StrategyInfo, PublisherStatus, listStrategies, getPublisherStatus, connectUrl, disconnectDestination, logoUrl, fetchLogo, uploadLogo, connectInstagram, disconnectInstagram, setRights, UsageRights, CampaignInput, CampaignTerms, CampaignPlatform,
 } from "@/lib/library";
 import { getCaptionStyles } from "@/lib/api";
 import { setDestinationOriginals } from "@/lib/originals";
@@ -18,6 +18,38 @@ const EMPTY: ChannelInput = {
     max_videos_per_run: 2, clips_per_video: 5, caption_style: "viral_word", output_dir: "", notes: "", copy_style: "",
     exclude_filter: "\\btrailer\\b|\\bteaser\\b",
 };
+
+// The logo the edit pass burns onto "Needs edit" petals. With none yet, a connected channel's own picture is pulled once.
+function DestLogo({ d, connected, onError }: { d: Destination; connected: boolean; onError: (m: string) => void }) {
+    const [has, setHas] = useState(true);
+    const [ver, setVer] = useState(0); // a new URL after each change, so the image reloads
+    const tried = useRef(false);
+    const done = () => { setHas(true); setVer((v) => v + 1); };
+    const pull = async (auto = false) => {
+        try { await fetchLogo(d.id); done(); } catch (e) { if (!auto) onError((e as Error).message); }
+    };
+    const missing = () => {
+        setHas(false);
+        if (connected && !tried.current) { tried.current = true; pull(true); }
+    };
+    const upload = async (f?: File) => {
+        if (f) try { await uploadLogo(d.id, f); done(); } catch (e) { onError((e as Error).message); }
+    };
+    return (
+        <div className="flex items-center gap-2">
+            {has
+                ? <img src={`${logoUrl(d.id)}?v=${ver}`} onError={missing} alt={`${d.name} logo`} className="h-9 w-9 flex-none rounded-lg object-cover ring-1 ring-white/10" />
+                : <span className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-white/5 text-[9px] text-slate-500 ring-1 ring-white/10">no logo</span>}
+            <span className="flex flex-col text-[11px] leading-tight">
+                {connected && <button type="button" onClick={() => pull()} className="text-left text-slate-400 hover:text-white" title={`Use ${d.name}'s own profile picture`}>Pull</button>}
+                <label className="cursor-pointer text-slate-400 hover:text-white" title="Used by the edit pass on Needs edit petals">
+                    {has ? "Replace" : "Upload"}
+                    <input type="file" accept="image/*" className="sr-only" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+            </span>
+        </div>
+    );
+}
 
 function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
     return (
@@ -381,6 +413,7 @@ export default function ChannelsPage() {
                     const pn = d.platform === "threads" ? "Threads" : "Instagram"; // Meta platforms share the token flow
                     return (
                     <div key={d.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                        <DestLogo d={d} connected={d.platform === "youtube" ? !!conn?.connected : !!d.ig_username} onError={setError} />
                         <div className="min-w-0">
                             <span className="font-semibold text-white">{d.name}</span>
                             {d.platform !== "youtube"

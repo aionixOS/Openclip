@@ -36,7 +36,8 @@ CAMPAIGN_PLATFORMS = ("youtube", "tiktok", "instagram", "x")
 PLATFORMS = ("youtube", "instagram", "threads")  # where a destination publishes
 PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "threads": "Threads", "tiktok": "TikTok", "x": "X"}
 EVIDENCE_DIR = os.path.join(ROOT, "data", "evidence")
-REVIEW_STATUSES = ("generated", "ready", "rejected")
+BRAND_DIR = os.path.join(ROOT, "assets", "brand")  # <destination id>.png: the upload channel's logo, burned in by the edit pass
+REVIEW_STATUSES = ("generated", "ready", "needs_edit", "rejected")  # needs_edit: approved in principle, held back until edited
 PUBLICATION_STATUSES = ("not_uploaded", "uploaded", "scheduled", "published", "failed")
 JOB_DONE, JOB_ERROR = "done", "error"
 LOCAL_TZ = os.path.realpath("/etc/localtime").split("zoneinfo/")[-1] if "zoneinfo/" in os.path.realpath("/etc/localtime") else "UTC"
@@ -60,10 +61,10 @@ def video_id_from_url(url: str) -> Optional[str]:
 def clip_status(review_status: str, publication_statuses: list[str]) -> str:
     """
     The single status shown for a clip in the library, filters and counts.
-    Rejected wins; otherwise the furthest any destination got; otherwise the review status.
+    Rejected or needs-edit wins; otherwise the furthest any destination got; otherwise the review status.
     """
-    if review_status == "rejected":
-        return "rejected"
+    if review_status in ("rejected", "needs_edit"):
+        return review_status
     for s in ("published", "scheduled", "uploaded", "failed"):
         if s in publication_statuses:
             return s
@@ -642,6 +643,93 @@ async def api_update_destination(dest_id: str, body: DestinationIn):
     return (await _rows("SELECT * FROM destinations WHERE id = ?", (dest_id,)))[0]
 
 
+def logo_path(dest_id: str) -> str:
+    return os.path.join(BRAND_DIR, f"{dest_id}.png")
+
+
+def save_logo(dest_id: str, data: bytes) -> None:
+    """Any image Pillow reads, stored as a PNG of at most 512px. ValueError when it isn't an image."""
+    import io
+    from PIL import Image  # type: ignore
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except Exception:
+        raise ValueError("that file isn't an image")
+    im = im.convert("RGBA")
+    im.thumbnail((512, 512))
+    os.makedirs(BRAND_DIR, exist_ok=True)
+    im.save(logo_path(dest_id) + ".tmp", "PNG")
+    os.replace(logo_path(dest_id) + ".tmp", logo_path(dest_id))
+
+
+async def _destination(dest_id: str) -> dict:
+    rows = await _rows("SELECT * FROM destinations WHERE id = ?", (dest_id,))
+    if not rows:
+        raise HTTPException(404, "Upload channel not found")
+    return rows[0]
+
+
+@router.get("/api/destinations/{dest_id}/logo")
+async def api_get_logo(dest_id: str):
+    p = logo_path((await _destination(dest_id))["id"])
+    if not os.path.exists(p):
+        raise HTTPException(404, "No logo yet")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.put("/api/destinations/{dest_id}/logo")
+async def api_upload_logo(dest_id: str, request: Request):
+    d = await _destination(dest_id)
+    data = await request.body()
+    if len(data) > 5_000_000:
+        raise HTTPException(413, "Keep the logo under 5 MB")
+    try:
+        save_logo(d["id"], data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"success": True}
+
+
+def _profile_picture_url(d: dict) -> Optional[str]:
+    """The channel's own picture, through the account it's connected with (YouTube or Meta). None: not connected."""
+    import instagram, publisher  # circular at import time
+    if d["platform"] == "youtube":
+        if not (publisher.service_factory or os.path.exists(publisher.token_path(d["id"]))):
+            return None
+        items = publisher._service(d["id"]).channels().list(part="snippet", mine=True).execute().get("items") or [{}]
+        th = (items[0].get("snippet") or {}).get("thumbnails") or {}
+        return next((th[k]["url"] for k in ("high", "medium", "default") if k in th), "")
+    tok = instagram._load_token(d["id"])
+    if not tok:
+        return None
+    threads = tok.get("graph") == instagram.THREADS
+    field = "threads_profile_picture_url" if threads else "profile_picture_url"
+    return instagram._call("GET", "me" if threads else tok["user_id"], tok["access_token"], tok.get("graph", instagram.GRAPH), fields=field).get(field, "")
+
+
+@router.post("/api/destinations/{dest_id}/logo/fetch")
+async def api_fetch_logo(dest_id: str):
+    import asyncio
+    import httpx  # type: ignore
+    d = await _destination(dest_id)
+    try:
+        url = await asyncio.to_thread(_profile_picture_url, d)
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't read {d['name']}'s profile picture: {type(e).__name__}")
+    if url is None:
+        raise HTTPException(409, f"Connect {d['name']} first, or upload a logo")
+    if not url:
+        raise HTTPException(404, f"{d['name']} has no profile picture")
+    r = await asyncio.to_thread(httpx.get, url, timeout=30, follow_redirects=True)
+    try:
+        r.raise_for_status()
+        save_logo(d["id"], r.content)
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't download {d['name']}'s profile picture: {e}")
+    return {"success": True}
+
+
 @router.delete("/api/destinations/{dest_id}")
 async def api_delete_destination(dest_id: str):
     if await _rows("SELECT 1 FROM publications WHERE destination_id = ? AND status != 'not_uploaded'", (dest_id,)):
@@ -649,6 +737,8 @@ async def api_delete_destination(dest_id: str):
     await _exec("DELETE FROM publications WHERE destination_id = ?", (dest_id,))
     await _exec("DELETE FROM routes WHERE destination_id = ?", (dest_id,))
     await _exec("DELETE FROM destinations WHERE id = ?", (dest_id,))
+    if os.path.exists(logo_path(dest_id)):
+        os.remove(logo_path(dest_id))
     return {"success": True}
 
 
@@ -728,10 +818,18 @@ async def api_list_clips(q: str = "", channel: str = "", status: str = "", desti
         day = (c["created_at"] or "")[:10]
         if (date_from and day < date_from) or (date_to and day > date_to):
             continue
-        if ql and ql not in " ".join([c["title"] or "", c["description"] or "", c["source_title"] or "", " ".join(c["hashtags"]), " ".join(c["keywords"])]).lower():
+        if ql and ql.lstrip("#") not in c["id"] and ql not in " ".join([c["title"] or "", c["description"] or "", c["source_title"] or "", " ".join(c["hashtags"]), " ".join(c["keywords"])]).lower():
             continue
         out.append(c)
     return out
+
+
+async def find_clip_id(ref: str) -> str:
+    """A full id or the short one the Library shows (#03f83497, the file name's suffix): unique, or an error that says why."""
+    ids = [r["id"] for r in await _rows("SELECT id FROM clips WHERE id LIKE ?", (ref.strip().lstrip("#").lower() + "%",))]
+    if len(ids) != 1 or len(ref.strip().lstrip("#")) < 6:
+        raise HTTPException(404 if not ids else 400, f"No clip {ref}" if not ids else f"{ref} is ambiguous: give at least 6 characters, matching one clip")
+    return ids[0]
 
 
 async def get_library_clip(clip_id: str) -> dict:
@@ -833,6 +931,33 @@ async def _apply_review(clip_id: str, review_status: str) -> None:
     else:
         await _exec("""UPDATE publications SET status = 'not_uploaded', scheduled_at = NULL, approved_at = NULL, updated_at = ?
                        WHERE clip_id = ? AND status = 'scheduled' AND platform_video_id = ''""", (now(), clip_id))
+
+
+class NeedsEdit(BaseModel):
+    fixes: list[str]  # what the edit has to add: "branding", "hook", "originality"
+    note: str = ""
+
+
+@router.post("/api/library/clips/{clip_id}/needs-edit")
+async def api_needs_edit(clip_id: str, body: NeedsEdit):
+    """
+    Approved in principle but not as it stands: held out of scheduling (like un-approving), the fixes recorded as a
+    'revise' verdict, and the edit pass started (repair.edit_pass). Only a person's approval schedules it again.
+    """
+    reasons = [f.strip() for f in body.fixes if f.strip()] + ([body.note.strip()] if body.note.strip() else [])
+    if not reasons:
+        raise HTTPException(400, "Say what needs editing")
+    import publisher, repair  # circular at import time
+    if any(p["status"] == "published" for p in (await get_library_clip(clip_id))["publications"]):
+        raise HTTPException(409, "This clip is already public; edit a copy instead")
+    if clip_id in repair._running:
+        raise HTTPException(409, "An edit pass is already running on this clip")
+    await _exec("UPDATE clips SET review_status = 'needs_edit', updated_at = ? WHERE id = ?", (now(), clip_id))
+    await _apply_review(clip_id, "needs_edit")
+    await record_verdict(clip_id, "revise", reasons, "you")
+    publisher.wake()  # revokes a schedule already pushed to YouTube
+    await repair.start_edit_pass(clip_id, body.fixes)
+    return await get_library_clip(clip_id)
 
 
 class BulkStatus(BaseModel):
