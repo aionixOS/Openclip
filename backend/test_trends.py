@@ -123,6 +123,29 @@ async def main():
         except library.HTTPException as e:
             assert e.status_code == code, (bad, e.status_code, e.detail)
 
+    # trend libraries, one folder per channel: listed and matched to upload channels, read as written, 404 until written
+    root = os.path.join(tmp, "libraries")
+    os.makedirs(os.path.join(root, "golden-geek"))
+    os.makedirs(os.path.join(root, "okapi-gamer"))  # scout hasn't written yet
+    os.makedirs(os.path.join(root, "Not_A_Slug"))
+    with open(os.path.join(root, "golden-geek", "trends.json"), "w") as f:
+        f.write('{"channel": "golden-geek", "labels": {"hooks": "Exquisite petals", "memes": "Funny petals"}, "updated": "2026-12-08",'
+                ' "hooks": [{"creator": "a", "likes": "1K", "shares": null}], "memes": [{"creator": "b"}]}')
+    await settings_mod.set_setting("trend_library_dir", root)
+    assert await trends.api_libraries() == [
+        {"channel": "golden-geek", "name": "Golden Geek", "destination_id": None, "ready": True},
+        {"channel": "okapi-gamer", "name": "Okapi Gamer", "destination_id": okapi["id"], "ready": False}], await trends.api_libraries()
+    t = await trends.api_library("golden-geek")
+    assert [h["creator"] for h in t["hooks"]] == ["a"] and [m["creator"] for m in t["memes"]] == ["b"], t
+    for bad, code in (("okapi-gamer", 404), ("nobody", 404), ("..", 400), ("Not_A_Slug", 400), ("golden-geek/../..", 400)):
+        try:
+            await trends.api_library(bad)
+            raise AssertionError(f"{bad} served")
+        except library.HTTPException as e:
+            assert e.status_code == code, (bad, e.status_code, e.detail)
+    await settings_mod.set_setting("trend_library_dir", os.path.join(tmp, "missing"))
+    assert await trends.api_libraries() == []
+
     print("test_trends: all checks passed")
 
 

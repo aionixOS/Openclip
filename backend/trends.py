@@ -256,3 +256,46 @@ async def api_queue(body: QueueIn):
                                    strategy=route["strategy"], live_status=live_status)
         queued.append(route["strategy"])
     return {"queued": queued}
+
+
+# ---------------------------------------------------------------------------
+# Trend libraries: per channel, the hooks and memes a weekly Instagram scout keeps in <root>/<channel>/trends.json.
+# Read-only here; only the scout's update.mjs writes them. Override the root with the "trend_library_dir" setting.
+# ---------------------------------------------------------------------------
+
+LIBRARY_ROOT = os.path.expanduser("~/personal/cs-projects/_library/trends")
+SLUG = re.compile(r"[a-z0-9-]+")
+
+
+def _squash(name: str) -> str:
+    """'Golden Geeks' and 'golden-geek' both squash to 'goldengeek', to match a scout folder to an upload channel."""
+    return re.sub(r"[^a-z0-9]", "", name.lower()).rstrip("s")
+
+
+@router.get("/api/trends/library")
+async def api_libraries():
+    """Every channel folder, matched to an upload channel by name where it's obvious; ready once its scout has written."""
+    root = await settings_mod.get_setting("trend_library_dir") or LIBRARY_ROOT
+    try:
+        slugs = sorted(d for d in os.listdir(root) if SLUG.fullmatch(d) and os.path.isdir(os.path.join(root, d)))
+    except OSError:
+        return []
+    dests = await library._rows("SELECT id, name FROM destinations ORDER BY name")
+    out = []
+    for slug in slugs:
+        dest = next((d for d in dests if _squash(d["name"]) == _squash(slug)), None)
+        out.append({"channel": slug, "name": dest["name"] if dest else slug.replace("-", " ").title(),
+                    "destination_id": dest["id"] if dest else None, "ready": os.path.isfile(os.path.join(root, slug, "trends.json"))})
+    return out
+
+
+@router.get("/api/trends/library/{channel}")
+async def api_library(channel: str):
+    if not SLUG.fullmatch(channel):  # keeps the path inside the root
+        raise HTTPException(400, "A channel is lowercase letters, digits and dashes")
+    path = os.path.join(await settings_mod.get_setting("trend_library_dir") or LIBRARY_ROOT, channel, "trends.json")
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except OSError:
+        raise HTTPException(404, f"No trend library for {channel} yet: its scout hasn't written {path}")

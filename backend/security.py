@@ -249,6 +249,8 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("PUT", "/api/trends/{dest_id}/keywords"): UI,
     ("POST", "/api/trends/{dest_id}/refresh"): UI,
     ("POST", "/api/trends/queue"): UI,
+    ("GET", "/api/trends/library"): UI,  # the Instagram scout's per-channel trends.json, read-only
+    ("GET", "/api/trends/library/{channel}"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
     # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags
     ("POST", "/api/v1/ingest"): UI_CS,
