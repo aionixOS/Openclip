@@ -118,6 +118,7 @@ async def api_channel(channel: str):
 if __name__ == "__main__":
     import asyncio
     import sys
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))  # backend/.env gives DB_PATH relative to the backend dir (as petals.py)
     try:
         print(json.dumps(asyncio.run(api_channel(sys.argv[1])), indent=2))
     except HTTPException as e:
