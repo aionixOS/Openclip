@@ -143,6 +143,8 @@ async def check_targets(targets: list[dict], rights: dict) -> None:
     for t in targets:
         d = await library._rows("SELECT * FROM destinations WHERE id = ?", (t["destinationId"],))
         problems += originals.destination_problems(d[0] if d else None, rights, t["destinationId"])
+        if d:  # a petal is checked for the platform it is going to, live (originals.petal_problems)
+            problems += await originals.petal_problems(rights, d[0]["platform"])
     if problems:
         raise HTTPException(422, "; ".join(problems))
 
