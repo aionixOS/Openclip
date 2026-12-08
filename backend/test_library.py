@@ -421,4 +421,32 @@ async def cc_discovery():
 
 
 asyncio.run(cc_discovery())
+
+async def cleanup():
+    """delete_clips never touches a clip that reached a platform or feeds an original; purge_rejected waits 30 days from the rejection."""
+    import originals  # noqa: E402
+    await originals.init_schema()
+    old = "2026-01-01 10:00:00"
+    for cid in ("D-plain", "D-live", "D-petal", "D-oldrej", "D-newrej"):
+        f = os.path.join(tmp, f"{cid}.mp4"); open(f, "w").close(); open(f[:-4] + ".jpg", "w").close()
+        await library.register_clip(clip_id=cid, project_id="p1", channel_id=None, abs_path=f, thumbnail_path=f[:-4] + ".jpg", start=0, end=30,
+                                    meta=m, reason="", viral_score=5, face_count=0, layout_mode="blur_fit", caption_style="none")
+        await library._exec("UPDATE clips SET created_at = ?, updated_at = ? WHERE id = ?", (old, old, cid))
+    dest = await library.api_create_destination(library.DestinationIn(name="Cleanup dest"))
+    await library.api_set_publication("D-live", dest["id"], library.PublicationIn(status="uploaded"))
+    await library._exec("INSERT INTO original_assets (id, content_id, status, manifest, created_at, updated_at) VALUES ('oa', 'oa', 'stored', ?, ?, ?)",
+                        (json.dumps({"rights": {"assets": [{"refId": "petal:D-petal"}]}}), old, old))
+    await library._exec("UPDATE clips SET review_status = 'rejected' WHERE id IN ('D-oldrej', 'D-newrej', 'D-live', 'D-petal')")
+    await library._exec("UPDATE clips SET updated_at = ? WHERE id = 'D-newrej'", (library.now(),))  # created long ago, rejected today
+    gone = await library.purge_rejected()
+    assert gone == ["D-oldrej"], gone  # D-live reached a platform, D-petal feeds an original, D-newrej was rejected today
+    assert not os.path.exists(os.path.join(tmp, "D-oldrej.mp4")) and not os.path.exists(os.path.join(tmp, "D-oldrej.jpg"))
+    gone = await library.delete_clips("c.id LIKE 'D-%'")
+    assert sorted(gone) == ["D-newrej", "D-plain"], gone
+    left = [r["id"] for r in await library._rows("SELECT id FROM clips WHERE id LIKE 'D-%' ORDER BY id")]
+    assert left == ["D-live", "D-petal"] and os.path.exists(os.path.join(tmp, "D-live.mp4")), left
+    assert not await library._rows("SELECT 1 FROM publications WHERE clip_id IN ('D-plain', 'D-oldrej', 'D-newrej')")
+
+
+asyncio.run(cleanup())
 print("test_library: all checks passed")

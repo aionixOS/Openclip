@@ -428,8 +428,13 @@ async def _worker() -> None:
 
 
 async def _scheduler() -> None:
+    purged_on = ""
     while True:
         try:
+            if purged_on != (today := datetime.now().date().isoformat()):  # daily, even with production turned off
+                purged_on = today
+                if gone := await library.purge_rejected():
+                    logger.info("Purged %d rejected clip(s)", len(gone))
             cfg = await get_config()
             nxt = next_run_at(cfg)
             if nxt and nxt <= datetime.now().isoformat(sep=" ", timespec="minutes"):

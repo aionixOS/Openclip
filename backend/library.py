@@ -189,6 +189,39 @@ async def register_clip(*, clip_id: str, project_id: str, channel_id: Optional[s
                     (str(uuid.uuid4()), clip_id, r["destination_id"], ts))
 
 
+# A clip that reached a platform (its stats feed learning.py) or that an original uses as a petal is never deleted.
+_DELETABLE = """NOT EXISTS (SELECT 1 FROM publications p WHERE p.clip_id = c.id AND (p.status != 'not_uploaded' OR COALESCE(p.platform_video_id, '') != ''))
+    AND NOT EXISTS (SELECT 1 FROM original_assets a WHERE a.manifest LIKE '%petal:' || c.id || '%')"""
+
+
+async def deletable_clips(where: str, params: tuple = ()) -> list[dict]:
+    """Clips matching `where` (SQL on alias c, internal callers only) that are safe to delete."""
+    return await _rows(f"SELECT c.id, c.title, c.created_at, c.review_status, c.abs_path, c.thumbnail_path FROM clips c WHERE ({where}) AND {_DELETABLE}", params)
+
+
+async def delete_clips(where: str, params: tuple = ()) -> list[str]:
+    """Delete the deletable clips matching `where`: their files, their publication rows and their clip rows. Projects stay,
+    so the nightly run still knows these sources were processed and never cuts them again."""
+    gone = []
+    for c in await deletable_clips(where, params):
+        base = os.path.basename(c["abs_path"] or "")
+        for f in (c["abs_path"], c["thumbnail_path"], base and os.path.join(DEFAULT_LIBRARY_DIR, ".originals", base),
+                  os.path.join(ROOT, "tmp", f"disclosed-{c['id']}.mp4")):
+            if f and os.path.exists(f):
+                os.remove(f)
+        await _exec("DELETE FROM publications WHERE clip_id = ?", (c["id"],))
+        await _exec("DELETE FROM clips WHERE id = ?", (c["id"],))
+        gone.append(c["id"])
+    return gone
+
+
+async def purge_rejected(days: int = 30) -> list[str]:
+    """Daily: delete clips rejected more than `days` ago."""
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat(sep=" ", timespec="seconds")
+    # ponytail: updated_at stands in for a rejected_at; touching a rejected clip restarts its 30 days (only ever later, never sooner)
+    return await delete_clips("c.review_status = 'rejected' AND c.updated_at < ?", (cutoff,))
+
+
 # ---------------------------------------------------------------------------
 # Schema
 # ---------------------------------------------------------------------------
