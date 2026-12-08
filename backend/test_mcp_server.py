@@ -130,8 +130,8 @@ for bad in ("../api/settings", "sha256:" + "0" * 63, "sha256:" + "A" * 64, 5, No
 
 # --- list_destinations: no account, no token data
 ds = data(call("list_destinations"))
-assert ds == [{"id": GG, "name": "Gadget Garage", "allowOriginal": True, "monetised": False, "connected": True},
-              {"id": MONO, "name": "Money Channel", "allowOriginal": False, "monetised": True, "connected": False}], ds
+assert ds == [{"id": GG, "name": "Gadget Garage", "allowOriginal": True, "monetised": False, "platform": "youtube", "connected": True},
+              {"id": MONO, "name": "Money Channel", "allowOriginal": False, "monetised": True, "platform": "youtube", "connected": False}], ds
 raw = client.get("/api/v1/destinations", headers={"Authorization": f"Bearer {MCP}"}).text
 assert "UCsecretaccount" not in raw and "googlerefresh" not in raw
 

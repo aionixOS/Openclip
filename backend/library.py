@@ -128,6 +128,14 @@ def source_rights_ok(clip: dict, platform: str = "youtube") -> tuple[bool, str]:
     return True, ""
 
 
+COMMERCIAL_RIGHTS = ("campaign", "licensed", "own")  # a paid campaign, a licence or our own content; credit-only (cc_by), permission and none: not cleared
+
+
+def rights_commercial(rights: Optional[str]) -> bool:
+    """Whether a source's recorded rights type clears commercial use (the user's rule: from the rights type, nothing else)."""
+    return rights in COMMERCIAL_RIGHTS
+
+
 def campaign_terms(clip: dict, platform: str = "youtube") -> Optional[dict]:
     """The campaign whose rules this clip publishes under (disclosure etc.), or None when its rights aren't a campaign."""
     return json.loads(clip["source_rights_terms"]) if clip.get("source_rights") == "campaign" and source_rights_ok(clip, platform)[0] else None

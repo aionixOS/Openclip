@@ -112,10 +112,44 @@ assert "no such clip" in run(originals.petal_problems(rights("petal:missing"), "
 assert "was rejected" in run(originals.petal_problems(rights("petal:nope"), "instagram"))[0]
 assert run(originals.petal_problems(rights("", "clip:good", "PETAL:x", None), "threads")) == []  # not a petal row: untouched
 
+# --- commercial comes from the recorded rights type: a paid campaign, a licence or our own content only
+assert all(library.rights_commercial(x) for x in ("campaign", "licensed", "own"))
+assert not any(library.rights_commercial(x) for x in ("cc_by", "permission", "none", None))
+
+# --- GET /api/v1/petals: what Creative Studio may cut from, for a destination (ui and creative-studio only)
+for cid in ("good", "norights", "nope"):
+    open(os.path.join(tmp, f"{cid}.mp4"), "wb").write(cid.encode() * 1000)
+petals = lambda dest: client.get("/api/v1/petals", params={"destination": dest}, headers=cs)
+petal = lambda cid, dest: client.get(f"/api/v1/petals/{cid}", params={"destination": dest}, headers=cs)
+r = petals(IG)
+assert r.status_code == 200 and r.json() == [{"clipId": "good", "title": "Kai in GTA 6", "durationS": 30, "rights": "campaign",
+                                               "holder": "Kai Cenat", "commercial": True}], r.text  # no rights / rejected: left out
+assert "path" not in r.text and tmp not in r.text
+assert petals(YT).json() == []  # the campaign covers Instagram only
+b = petal("good", IG).json()
+assert b == {"ok": True, "problem": None, "platform": "instagram", "path": os.path.join(tmp, "good.mp4"),
+             "sha256": hashlib.sha256(b"good" * 1000).hexdigest(), "bytes": 4000, "durationS": 30, "rights": "campaign",
+             "licence": None, "holder": "Kai Cenat", "commercial": True}, b
+b = petal("good", YT).json()
+assert b["ok"] is False and "doesn't cover YouTube" in b["problem"] and b["platform"] == "youtube", b
+assert petal("nope", IG).json()["problem"] == "the clip was rejected"
+assert petal("missing", IG).status_code == 404
+TH = run(library.api_create_destination(library.DestinationIn(name="Okapi Threads", platform="threads")))["id"]
+for dest in ("", "no-such-destination", TH):
+    assert petals(dest).status_code == 400 and petal("good", dest).status_code == 400, dest
+os.rename(os.path.join(tmp, "good.mp4"), os.path.join(tmp, "gone.mp4"))  # cleared, but the file is gone: not listed, not ok
+assert petals(IG).json() == [] and petal("good", IG).json()["problem"] == "the clip's file is missing on disk"
+os.rename(os.path.join(tmp, "gone.mp4"), os.path.join(tmp, "good.mp4"))
+mcp = {"Authorization": f"Bearer {TOK['mcp']}"}
+for url in ("/api/v1/petals", "/api/v1/petals/good"):
+    assert client.get(url, params={"destination": IG}, headers=mcp).status_code == 403, url
+    assert client.get(url, params={"destination": IG}, headers=browser).status_code == 200, url
+
 # --- ingest: recorded rights pass; no rights, wrong platform, missing or rejected clips are refused and nothing is stored
 r = ingest(manifest(["petal:good"], IG))
 assert r.status_code == 201, r.text
 OK_PID = r.json()["publications"][0]["publicationId"]
+assert petals(IG).json() == [] and petal("good", IG).json()["ok"] is True  # a stored original uses it now: not listed again
 n = assets()
 for refs, dest, why in ((["petal:norights"], IG, "no documented usage rights for Nobody"),
                         (["petal:good"], YT, "doesn't cover YouTube"),

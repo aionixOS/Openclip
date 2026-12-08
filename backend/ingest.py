@@ -162,7 +162,8 @@ async def asset_body(content_id: str):
     return {"assetId": a["id"], "contentId": a["content_id"], "status": a["status"],
             "publications": [{"publicationId": p["id"], "destinationId": p["destination_id"], "platform": p["platform"], "status": p["status"],
                               "url": p["url"], "platformId": p["platform_video_id"], "error": p["error"], "attempts": p["attempts"],
-                              "updatedAt": p["updated_at"]} for p in pubs]}
+                              "privacy": p["privacy"], "publishAt": p["publish_at"], "approved": bool(p["approval_hash"]),
+                              "approvedAt": p["approved_at"], "updatedAt": p["updated_at"]} for p in pubs]}
 
 
 async def check_targets(targets: list[dict], rights: dict) -> None:
