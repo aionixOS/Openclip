@@ -651,6 +651,91 @@ row = pub_row(T2)
 assert row["status"] == "failed_terminal" and row["upload_state"] == "publishing" and len(th_posts) == 1, row
 instagram.graph_call = fake_graph
 
+# --- formats: a post (JPEG), a Story (video, no caption), a carousel (pieces, then a parent) all go to Instagram only
+ig_target = [{"destinationId": IG, "privacy": "public", "publishAt": None}]
+run(library._exec("UPDATE destinations SET ig_user_id = '1784' WHERE id = ?", (IG,)))  # the token's account again (other_account above)
+J1, J1SHA = write("post.jpg", b"\xff\xd8\xff" + os.urandom(4_000))
+r = post(manifest(path=V5, sha=V5SHA, format="post", targets=ig_target))
+assert r.status_code == 400 and "file.path must be .jpg for a post" in r.text, r.text  # a post is a picture
+img = {k: v for k, v in manifest(path=J1, sha=J1SHA)["file"].items() if k not in ("durationS", "fps", "lufs", "truePeak")}
+r = post(manifest(path=J1, sha=J1SHA, format="post", file=img, targets=[{"destinationId": GG, "privacy": "private", "publishAt": None}]))
+assert r.status_code == 422 and "only go to an Instagram destination" in r.text, r.text  # YouTube can't take a picture
+r = post(manifest(path=J1, sha=J1SHA, format="post", file=img, targets=ig_target))
+assert r.status_code == 201, r.text
+P1 = r.json()["publications"][0]["publicationId"]
+assert ig_approve(P1).status_code == 200
+n = len(ig_calls)
+run(originals.run_due(factory))
+media = [p for m_, path, p in ig_calls[n:] if path.endswith("/media")]
+assert pub_row(P1)["status"] == "published" and len(media) == 1 and media[0]["image_url"] and "media_type" not in media[0], media
+assert media[0]["caption"].startswith("agents != factory") and ig_served[-1].endswith(f"{J1SHA}.jpg")
+# a Story: STORIES, and no caption is sent (a Story has none)
+V9, V9SHA = write("story.mp4", os.urandom(50_000))
+S1 = post(manifest(path=V9, sha=V9SHA, format="story", targets=ig_target)).json()["publications"][0]["publicationId"]
+assert ig_approve(S1).status_code == 200
+n = len(ig_calls)
+run(originals.run_due(factory))
+media = [p for m_, path, p in ig_calls[n:] if path.endswith("/media")]
+assert pub_row(S1)["status"] == "published" and media == [{"media_type": "STORIES", "video_url": "https://x.trycloudflare.com/one.mp4"}], media
+# a carousel: file + items; contentId is over the pieces' sha256s in order, so a reorder is another asset
+J2, J2SHA = write("slide2.jpg", b"\xff\xd8\xff" + os.urandom(4_000))
+pieces = [img, {**img, "path": J2, "sha256": J2SHA}, {**img, "path": V9, "sha256": V9SHA, "bytes": os.path.getsize(V9), "durationS": 3}]
+csha = hashlib.sha256("\n".join(p["sha256"] for p in pieces).encode()).hexdigest()
+assert post(manifest(path=J1, sha=J1SHA, format="carousel", file=img, items=pieces[1:], targets=ig_target)).status_code == 409  # file's sha isn't the id
+assert post(manifest(path=J1, sha=J1SHA, format="post", file=img, items=pieces[1:], targets=ig_target)).status_code == 400  # only a carousel has items
+r = post(manifest(path=J1, sha=csha, format="carousel", file=img, items=pieces[1:], targets=ig_target))
+assert r.status_code == 201, r.text
+C1 = r.json()["publications"][0]["publicationId"]
+assert client.get(f"/api/originals/{C1}/video?i=2", headers=cookie).headers["content-type"] == "video/mp4"
+assert client.get(f"/api/originals/{C1}/video?i=1", headers=cookie).headers["content-type"] == "image/jpeg"
+assert ig_approve(C1).status_code == 200
+n, s = len(ig_calls), len(ig_served)
+run(originals.run_due(factory))
+media = [p for m_, path, p in ig_calls[n:] if path.endswith("/media")]
+assert pub_row(C1)["status"] == "published" and len(media) == 4 and len(ig_served) - s == 3, media  # three pieces, each served, one parent
+assert [("image_url" in p, p.get("media_type"), p.get("is_carousel_item")) for p in media[:3]] == [(True, None, "true"), (True, None, "true"), (False, "VIDEO", "true")]
+assert media[3]["media_type"] == "CAROUSEL" and len(media[3]["children"].split(",")) == 3 and media[3]["caption"].startswith("agents != factory")
+p = run(originals._pub(C1))
+assert originals.approval_hash({**p, "items": json.dumps(json.loads(p["items"])[::-1])}) != originals.approval_hash(p)  # the pieces' order is approved
+
+# --- Instagram music: tracks come from the Audio API (Unified login only), are attached by id, and are part of the approval
+def fake_audio(method, path, token, params):
+    if path == "ig_audio":
+        assert params["audio_type"] == "music" and params["user_id"] == "1785"
+        return {"audio": [{"audio_id": "111", "title": "Song A", "display_artist": "Artist A", "duration_in_ms": 90000,
+                           "on_platform_audio_preview_link": "https://www.instagram.com/reels/audio/111/"}][: 0 if params.get("search_query") == "none" else 1]}
+    return fake_graph(method, path, token, params)
+
+
+instagram.graph_call = fake_audio
+run(instagram.init_schema())
+FB = run(library.api_create_destination(library.DestinationIn(name="GG Unified", platform="instagram")))["id"]
+assert client.put(f"/api/destinations/{FB}/originals", json={"allow_original": True, "monetised": False}, headers=browser).status_code == 200
+instagram._save_token(FB, {"access_token": "TKN", "user_id": "1785", "graph": instagram.FB_GRAPH, "refreshed_at": datetime.now().isoformat()})
+run(library._exec("UPDATE destinations SET ig_user_id = '1785' WHERE id = ?", (FB,)))
+r = client.get(f"/api/instagram/{FB}/audio", headers=cookie)
+assert r.status_code == 200 and r.json()[0]["audio_id"] == "111", r.text
+assert [x["title"] for x in client.get("/api/instagram/audio/library", headers=cookie).json()] == ["Song A"]  # trending is kept
+assert client.get(f"/api/instagram/{FB}/audio?q=none", headers=cookie).json() == []
+assert client.get(f"/api/instagram/{IG}/audio", headers=cookie).status_code == 502  # an Instagram Login token can't reach the library
+V10, V10SHA = write("reel3.mp4", os.urandom(60_000))
+A1 = post(manifest(path=V10, sha=V10SHA, targets=[{"destinationId": FB, "privacy": "public", "publishAt": None}])).json()["publications"][0]["publicationId"]
+assert ig_approve(A1).status_code == 200
+track = {"audio_id": "111", "title": "Song A", "artist": "Artist A", "audio_volume": 70, "video_volume": 40}
+r = client.put(f"/api/originals/{A1}/audio", json=track, headers=browser)
+assert r.status_code == 200 and r.json()["status"] == "awaiting_approval" and r.json()["audio"]["audio_id"] == "111", r.text  # a new track = a new approval
+assert client.put(f"/api/originals/{P1}/audio", json=track, headers=browser).status_code == 400  # a post can't carry one
+assert originals.format_problems({"format": "post", "audio": json.dumps(track)}) and not originals.format_problems({"format": "story", "audio": None})  # a Story's caption is allowed
+assert ig_approve(A1).status_code == 200
+p = run(originals._pub(A1))
+assert originals.approval_hash(p) != originals.approval_hash({**p, "audio": json.dumps({**track, "audio_id": "222"})})  # the track is approved
+n = len(ig_calls)
+run(originals.run_due(factory))
+media = [p for m_, path, p in ig_calls[n:] if path.endswith("/media")]
+assert pub_row(A1)["status"] == "published" and media[0]["media_type"] == "REELS", media
+assert json.loads(media[0]["audio_configuration"]) == {"audio_id": "111", "audio_volume": 70, "video_volume": 40}
+instagram.graph_call = fake_graph
+
 # --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
 import inspect  # noqa: E402
 assert "originals.start()" in inspect.getsource(api.on_startup) and "create_task" not in inspect.getsource(originals.init_schema)

@@ -188,6 +188,7 @@ async def on_startup() -> None:
     await database.init_db()
     await library.init_schema()
     await originals.init_schema()
+    await instagram.init_schema()
     os.makedirs(TMP_DIR, exist_ok=True)
     logger.info("Database initialised, tmp dir ready at %s", TMP_DIR)
     await production.start(_run_pipeline)

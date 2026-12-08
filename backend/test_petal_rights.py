@@ -147,4 +147,25 @@ row = pub(OK_PID)
 assert row["status"] == "awaiting_approval" and "Not uploaded" in row["error"] and "is not active" in row["error"], row
 kai_terms()
 
+# --- every format, not only Reels: a carousel whose campaign ends while Meta processes it is re-checked and never published
+r = ingest(manifest(["petal:good"], IG))
+CAR = r.json()["publications"][0]["publicationId"]
+run(library._exec("UPDATE original_assets SET format = 'carousel' WHERE id = (SELECT asset_id FROM original_publications WHERE id = ?)", (CAR,)))
+run(library._exec("UPDATE destinations SET ig_user_id = '42' WHERE id = ?", (IG,)))
+assert approve(CAR).status_code == 200
+
+
+def prepared(token, user_id, fmt, *a):
+    assert fmt == "carousel", fmt
+    kai_terms(joined=False)  # the campaign ends during the minutes Meta spends processing
+    return "container-1"
+
+
+instagram._load_token = lambda dest_id: {"access_token": "t", "user_id": "42", "graph": instagram.GRAPH}
+instagram.prepare_media, instagram.publish = prepared, no_graph
+run(originals.upload_one({"id": CAR}, lambda dest_id: no_graph(dest_id)))
+row = pub(CAR)
+assert row["status"] == "awaiting_approval" and "Not posted" in row["error"] and "is not active" in row["error"], row
+kai_terms()
+
 print("petal rights: OK")

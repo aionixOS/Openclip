@@ -8,7 +8,18 @@
   "$defs": {
     "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "absPath": { "type": "string", "pattern": "^/", "maxLength": 1024 },
-    "use": { "enum": ["analysis", "transcript", "quote", "footage", "music", "commercial", "publish"] }
+    "use": { "enum": ["analysis", "transcript", "quote", "footage", "music", "commercial", "publish"] },
+    "media": {
+      "type": "object", "additionalProperties": false, "required": ["path", "sha256", "bytes", "width", "height"],
+      "properties": {
+        "path": { "$ref": "#/$defs/absPath" },
+        "sha256": { "$ref": "#/$defs/hex64" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "durationS": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
   },
   "properties": {
     "v": { "const": 1 },
@@ -29,7 +40,7 @@
     },
     "file": {
       "type": "object", "additionalProperties": false,
-      "required": ["path", "sha256", "bytes", "durationS", "width", "height", "fps"],
+      "required": ["path", "sha256", "bytes", "width", "height"],
       "properties": {
         "path": { "$ref": "#/$defs/absPath" },
         "sha256": { "$ref": "#/$defs/hex64" },
@@ -42,6 +53,8 @@
         "truePeak": { "type": ["number", "null"] }
       }
     },
+    "format": { "enum": ["reel", "post", "story", "carousel"] },
+    "items": { "type": "array", "minItems": 1, "maxItems": 19, "items": { "$ref": "#/$defs/media" } },
     "thumbnail": {
       "type": ["object", "null"], "additionalProperties": false, "required": ["path", "sha256"],
       "properties": { "path": { "$ref": "#/$defs/absPath" }, "sha256": { "$ref": "#/$defs/hex64" } }

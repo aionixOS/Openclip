@@ -4,8 +4,9 @@ ingest.py — Creative Studio delivers a finished video (contract sections 2-4).
 POST /api/v1/ingest  (ui, creative-studio)        manifest -> 201 {assetId, contentId, status, publications}, 200 when it exists
 GET  /api/v1/assets/{contentId}  (ui, creative-studio, mcp)
 
-Identity is contentId = "sha256:" + hex(sha256(mp4 bytes)); a publication is (contentId, destinationId). file.path is read
-once: a regular .mp4 (not a symlink), within the size cap, hashed while it is copied into OpenClip's own originals
+Identity is contentId = "sha256:" + hex(sha256(file bytes)) (a carousel: see content_sha); a publication is (contentId,
+destinationId). format (default reel) says what it is: a reel (.mp4), story (.mp4 or .jpg), post (.jpg) or carousel (file
+plus items); all but a reel go to Instagram only. Each file is read once: a regular file (not a symlink), within the size cap, hashed while it is copied into OpenClip's own originals
 directory, and refused unless the bytes match. A repeat returns what exists (the rights gates run only for new targets).
 """
 import asyncio
@@ -126,6 +127,32 @@ def store(src: str, dst, want_sha: str, want_bytes, cap: int) -> int:
     return st.st_size
 
 
+MEDIA = {"reel": (".mp4",), "story": (".mp4", ".jpg"), "post": (".jpg",), "carousel": (".mp4", ".jpg")}  # Instagram takes JPEG only
+
+
+def media_problems(fmt: str, media: list[dict]) -> list[str]:
+    """What a format accepts: file plus, for a carousel only, 1-19 items after it (2-20 pieces). A video file needs durationS and fps."""
+    if (fmt == "carousel") != (len(media) > 1):
+        return ["a carousel needs items (2-20 pieces in all), and only a carousel has items"]
+    out = []
+    for i, f in enumerate(media):
+        where = "file" if i == 0 else f"items[{i - 1}]"
+        ext = os.path.splitext(f["path"])[1].lower()
+        if ext not in MEDIA[fmt]:
+            out.append(f"{where}.path must be {' or '.join(MEDIA[fmt])} for a {fmt}")
+        elif ext == ".mp4" and i == 0 and not ("durationS" in f and "fps" in f):
+            out.append("file: a video needs durationS and fps")
+    return out
+
+
+def content_sha(fmt: str, media: list[dict]) -> str:
+    """contentId's hex: the file's sha256, or for a carousel the sha256 of its pieces' sha256s in order, one per line
+    (the same pictures in another order, or with one swapped, are another asset)."""
+    if fmt != "carousel":
+        return media[0]["sha256"]
+    return hashlib.sha256("\n".join(f["sha256"] for f in media).encode()).hexdigest()
+
+
 async def asset_body(content_id: str):
     rows = await library._rows("SELECT * FROM original_assets WHERE content_id = ?", (content_id,))
     if not rows:
@@ -177,11 +204,20 @@ async def api_ingest(request: Request):
     ids = [t["destinationId"] for t in m["targets"]]
     if len(set(ids)) != len(ids):
         raise HTTPException(400, "Each destination may appear once in targets")
-    if not m["file"]["path"].endswith(".mp4") or (m.get("thumbnail") and not re.search(r"\.(jpe?g|png)$", m["thumbnail"]["path"])):
-        raise HTTPException(400, "file.path must be an .mp4 and thumbnail.path a .jpg or .png")
+    fmt, media = m.get("format", "reel"), [m["file"], *m.get("items", [])]
+    problems = media_problems(fmt, media)
+    if m.get("thumbnail") and not re.search(r"\.(jpe?g|png)$", m["thumbnail"]["path"]):
+        problems.append("thumbnail.path must be a .jpg or .png")
+    if problems:
+        raise HTTPException(400, "; ".join(problems))
     sha = m["contentId"].split(":", 1)[1]
-    if sha != m["file"]["sha256"]:
-        raise HTTPException(409, "contentId does not match file.sha256")
+    if sha != content_sha(fmt, media):
+        raise HTTPException(409, "contentId does not match " + ("the sha256 of the pieces' sha256s (see content_sha)" if fmt == "carousel" else "file.sha256"))
+    if fmt != "reel":
+        for t in m["targets"]:
+            d = await library._rows("SELECT platform FROM destinations WHERE id = ?", (t["destinationId"],))
+            if d and d[0]["platform"] != "instagram":
+                raise HTTPException(422, f"a {fmt} can only go to an Instagram destination, not {d[0]['platform']}")
     async with _lock:
         existing = await asset_body(m["contentId"])
         if existing and existing["status"] != "ready_for_approval":  # an ingest killed mid-way: no file, no publications; start over
@@ -190,7 +226,7 @@ async def api_ingest(request: Request):
             existing = None
         if existing:
             if os.path.lexists(m["file"]["path"]):  # same contentId, different bytes -> 409; a deleted export is fine
-                await asyncio.to_thread(store, m["file"]["path"], None, sha, None, MAX_BYTES)
+                await asyncio.to_thread(store, m["file"]["path"], None, m["file"]["sha256"], None, MAX_BYTES)
             have = {p["destinationId"] for p in existing["publications"]}
             new = [t for t in m["targets"] if t["destinationId"] not in have]
             if new:  # only new (contentId, destination) pairs pass the gates; existing ones are returned as they are
@@ -207,21 +243,22 @@ async def api_ingest(request: Request):
         asset_id, ts = str(uuid.uuid4()), library.now()
         await library._exec("INSERT INTO original_assets (id, content_id, status, manifest, created_at, updated_at) VALUES (?,?,'received',?,?,?)",
                             (asset_id, m["contentId"], json.dumps(m), ts, ts))
-        path = os.path.join(originals.ORIGINALS_DIR, f"{sha}.mp4")
+        paths = [os.path.join(originals.ORIGINALS_DIR, f["sha256"] + os.path.splitext(f["path"])[1].lower()) for f in media]
         thumb = os.path.join(originals.ORIGINALS_DIR, f"{sha}.thumb{os.path.splitext(m['thumbnail']['path'])[1].lower()}") if m.get("thumbnail") else None
         try:
-            size = await asyncio.to_thread(store, m["file"]["path"], path, sha, m["file"]["bytes"], MAX_BYTES)
+            sizes = [await asyncio.to_thread(store, f["path"], p, f["sha256"], f["bytes"], MAX_BYTES) for f, p in zip(media, paths)]
             if thumb:
                 await asyncio.to_thread(store, m["thumbnail"]["path"], thumb, m["thumbnail"]["sha256"], None, MAX_THUMB_BYTES)
         except BaseException:
             await library._exec("DELETE FROM original_assets WHERE id = ?", (asset_id,))
-            for f in (path, thumb):
+            for f in (*paths, thumb):  # ponytail: a carousel piece another stored asset shares is removed with it; per-file refcounts if that happens
                 if f and os.path.exists(f):
                     os.unlink(f)
             raise
+        items = [{"path": p, "sha256": f["sha256"]} for f, p in zip(media[1:], paths[1:])]
         await library._exec("""UPDATE original_assets SET status = 'stored', path = ?, bytes = ?, thumbnail_path = ?, thumbnail_sha256 = ?,
-                               updated_at = ? WHERE id = ?""",
-                            (path, size, thumb, m["thumbnail"]["sha256"] if thumb else None, library.now(), asset_id))
+                               format = ?, items = ?, updated_at = ? WHERE id = ?""",
+                            (paths[0], sum(sizes), thumb, m["thumbnail"]["sha256"] if thumb else None, fmt, json.dumps(items), library.now(), asset_id))
         await add_publications(asset_id, m["targets"], m["copy"])
         await library._exec("UPDATE original_assets SET status = 'ready_for_approval', updated_at = ? WHERE id = ?", (library.now(), asset_id))
         return JSONResponse(await asset_body(m["contentId"]), status_code=201)

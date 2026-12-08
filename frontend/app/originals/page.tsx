@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { CopyInput, OriginalPublication, OriginalStatus, Privacy, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb } from "@/lib/originals";
+import { ChosenTrack, CopyInput, OriginalPublication, OriginalStatus, Privacy, Track, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb, searchAudio, setOriginalAudio } from "@/lib/originals";
 import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
 
 const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
@@ -49,6 +49,55 @@ function Yes({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
     return <span className={ok ? "text-emerald-300" : "text-rose-300"}>{ok ? yes : no}</span>;
 }
 
+const FORMAT = { reel: "Reel", post: "Post", story: "Story", carousel: "Carousel" } as const;
+
+// Instagram Reels only: a track from Instagram's music library, attached by id when it posts. Changing it needs a fresh approval.
+function TrackPicker({ p, busy, act }: { p: OriginalPublication; busy: boolean; act: (fn: () => Promise<unknown>) => void }) {
+    const [open, setOpen] = useState(false);
+    const [q, setQ] = useState("");
+    const [tracks, setTracks] = useState<Track[] | null>(null);
+    const [err, setErr] = useState("");
+    const find = (query: string) => searchAudio(p.destination_id, query).then((t) => { setTracks(t); setErr(""); }, (e: Error) => setErr(e.message));
+    const pick = (t: Track) => {
+        const chosen: ChosenTrack = { audio_id: t.audio_id, title: t.title, artist: t.artist, audio_volume: 80, video_volume: 50 };
+        setOpen(false);
+        act(() => setOriginalAudio(p.id, chosen));
+    };
+    return (
+        <div className="rounded-xl bg-white/[0.03] p-3 text-xs text-slate-300 ring-1 ring-inset ring-white/[0.06]">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-white">Music</span>
+                <span>{p.audio ? `${p.audio.title}${p.audio.artist ? ` · ${p.audio.artist}` : ""} (music ${p.audio.audio_volume}%, video ${p.audio.video_volume}%)` : "none: the video's own sound"}</span>
+                {EDITABLE.includes(p.status) && <>
+                    <button disabled={busy} onClick={() => { setOpen(!open); if (!tracks) find(""); }} className={btnGhost}>{p.audio ? "Change" : "Add music"}</button>
+                    {p.audio && <button disabled={busy} onClick={() => act(() => setOriginalAudio(p.id, null))} className={btnGhost}>Remove</button>}
+                </>}
+            </div>
+            {open && (
+                <div className="mt-3 space-y-2">
+                    <form onSubmit={(e) => { e.preventDefault(); find(q); }} className="flex gap-2">
+                        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Instagram music (empty = trending)" className={inputCls} />
+                        <button className={btnGhost}>Search</button>
+                    </form>
+                    {err && <p className="text-rose-300">{err}</p>}
+                    <ul className="max-h-64 space-y-1 overflow-y-auto">
+                        {(tracks ?? []).map((t) => (
+                            <li key={t.audio_id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-white/5">
+                                <span>{t.title}<span className="text-slate-500">{t.artist ? ` · ${t.artist}` : ""}{t.duration_ms ? ` · ${Math.round(t.duration_ms / 1000)} s` : ""}</span></span>
+                                <span className="flex gap-2">
+                                    {t.link && <a href={t.link} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">Listen</a>}
+                                    <button disabled={busy} onClick={() => pick(t)} className="text-emerald-300 hover:underline">Use</button>
+                                </span>
+                            </li>
+                        ))}
+                        {tracks && tracks.length === 0 && <li className="text-slate-500">No tracks found.</li>}
+                    </ul>
+                </div>
+            )}
+        </div>
+    );
+}
+
 function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onChanged: () => void; onError: (m: string) => void }) {
     const [f, setF] = useState<Form>(toForm(copyOf(p)));
     const [busy, setBusy] = useState(false);
@@ -69,8 +118,13 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
     return (
         <div className={`${card} grid gap-6 p-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]`}>
             <div className="space-y-3">
-                <video controls preload="metadata" src={originalVideoUrl(p.id)} poster={p.has_thumbnail ? thumb : undefined}
-                    className={`w-full rounded-xl bg-black ${portrait ? "mx-auto max-h-[70vh] aspect-[9/16] w-auto" : "aspect-video"}`} />
+                <div className={p.pieces.length > 1 ? "flex snap-x gap-3 overflow-x-auto" : ""}>
+                    {p.pieces.map((ext, i) => ext === "jpg"
+                        // eslint-disable-next-line @next/next/no-img-element
+                        ? <img key={i} src={originalVideoUrl(p.id, i)} alt={`Piece ${i + 1}`} className={`rounded-xl bg-black ${p.pieces.length > 1 ? "w-64 shrink-0 snap-start" : "mx-auto max-h-[70vh] w-auto"}`} />
+                        : <video key={i} controls preload="metadata" src={originalVideoUrl(p.id, i)} poster={i === 0 && p.has_thumbnail ? thumb : undefined}
+                            className={p.pieces.length > 1 ? "w-64 shrink-0 snap-start rounded-xl bg-black" : `w-full rounded-xl bg-black ${portrait ? "mx-auto max-h-[70vh] aspect-[9/16] w-auto" : "aspect-video"}`} />)}
+                </div>
                 {(p.has_thumbnail || (editable && p.platform === "youtube")) && (
                     <div className="text-xs text-slate-400">Thumbnail
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -117,12 +171,15 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[p.status].chip}`}>{STATUS[p.status].label}</span>
+                    <span className="rounded-full bg-white/5 px-2.5 py-0.5 text-xs text-slate-300 ring-1 ring-inset ring-white/10">{FORMAT[p.format]}{p.pieces.length > 1 ? ` · ${p.pieces.length} pieces` : ""}</span>
                     <span className="text-sm text-white">{p.destination_name ?? "deleted channel"}</span>
                     <span className="text-xs text-slate-500">{p.platform !== "youtube" ? `${meta}: ${p.ig_username ? "@" + p.ig_username : "not connected"}` : `YouTube: ${p.yt_channel_title ?? "not connected"}`}</span>
                     {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-300 hover:underline">Open <ExternalLink className="h-3 w-3" /></a>}
                 </div>
                 {p.hook && <p className="text-xs text-slate-500">Hook: {p.hook}</p>}
                 {p.error && p.status !== "rejected" && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{p.error}</p>}
+                {p.format === "story" && <p className="text-xs text-slate-400">A Story has no caption: the caption and hashtags below are not posted, and it disappears after 24 hours.</p>}
+                {p.platform === "instagram" && p.format === "reel" && <TrackPicker p={p} busy={busy} act={act} />}
                 {p.problems.length > 0 && <ul className="list-disc rounded-lg bg-amber-500/10 py-2 pl-7 pr-3 text-xs text-amber-100">{p.problems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
 
                 <fieldset disabled={!editable || busy} className="space-y-3">
