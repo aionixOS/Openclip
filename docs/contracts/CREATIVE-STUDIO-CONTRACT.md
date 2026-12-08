@@ -139,7 +139,7 @@ There is exactly one required human step: **Approve to publish, in OpenClip.**
 |---|---|---|---|
 | `ui` (a person in the browser) | server-side session cookie `oc_session` (a random id; only its sha256 is stored; 30 days; HttpOnly, SameSite=Strict), started by a one-time login link (5-minute nonce, minted by `open.sh`). Writes made with the cookie also need an allowed `Origin` and `X-OpenClip-CSRF: 1`. The ui token itself is accepted only as a Bearer token, for scripts. | everything, including approve, connect and disconnect accounts, settings, production run, recording source rights | — |
 | `creative-studio` (inter-app) | Bearer token (32 random bytes), stored in the macOS Keychain on the Creative Studio side | `POST /api/v1/ingest`, `GET /api/v1/assets/*` | approve, accounts, settings, library edits, the creator-clip pipeline |
-| `mcp` (agent) | Bearer token, separate | read library and status, `GET /api/v1/assets/*`, preview a schedule | approve, accounts, settings, rights fields |
+| `mcp` (agent) | Bearer token, separate | read library and status, `GET /api/v1/assets/*`, `GET /api/v1/originals`, `GET /api/v1/destinations`, preview a schedule | approve, accounts, settings, rights fields |
 
 - Tokens are stored as files with mode 0600 in OpenClip's `secrets/` directory (mode 0700) and compared in constant time.
 - They are never logged. The access log redacts `Authorization` and `t=`/`code=` query parameters.

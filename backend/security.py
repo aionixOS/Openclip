@@ -258,6 +258,8 @@ POLICY: dict[tuple[str, str], frozenset] = {
     # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags
     ("POST", "/api/v1/ingest"): UI_CS,
     ("GET", "/api/v1/assets/{content_id}"): UI_MCP_CS,
+    ("GET", "/api/v1/originals"): UI_MCP,  # mcp_server.py: allowlisted fields only
+    ("GET", "/api/v1/destinations"): UI_MCP,
     ("GET", "/api/originals"): UI,
     ("PUT", "/api/originals/{pub_id}"): UI,
     ("POST", "/api/originals/{pub_id}/approve"): UI,

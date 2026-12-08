@@ -262,6 +262,25 @@ async def api_list():
     return [view(p) for p in await library._rows(_SELECT + " ORDER BY op.created_at DESC, op.destination_id")]
 
 
+@router.get("/api/v1/originals")
+async def api_v1_list():
+    """The approval queue and publication status for agents (mcp): an allowlist, so no copy beyond the title, no file paths,
+    no rights block, account or approval hash (only whether an approval is present)."""
+    return [{"publicationId": p["id"], "contentId": p["content_id"], "title": p["title"], "destinationId": p["destination_id"],
+             "destinationName": p["destination_name"], "platform": p["platform"], "status": p["status"], "privacy": p["privacy"],
+             "publishAt": p["publish_at"], "approved": bool(p["approval_hash"]), "approvedAt": p["approved_at"], "url": p["url"],
+             "error": p["error"], "attempts": p["attempts"], "updatedAt": p["updated_at"]}
+            for p in await library._rows(_SELECT + " ORDER BY op.created_at DESC, op.destination_id")]
+
+
+@router.get("/api/v1/destinations")
+async def api_v1_destinations():
+    """Upload channels for agents (mcp): whether each takes originals, is monetised and is connected. No account or token data."""
+    return [{"id": d["id"], "name": d["name"], "allowOriginal": bool(d["allow_original"]), "monetised": bool(d["monetised"]),
+             "connected": os.path.exists(publisher.token_path(d["id"]))}
+            for d in await library._rows("SELECT id, name, allow_original, monetised FROM destinations ORDER BY name")]
+
+
 @router.get("/api/originals/{pub_id}/video")
 async def api_video(pub_id: str):
     p = await _pub(pub_id)
