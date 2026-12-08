@@ -9,6 +9,8 @@ repair.py — fix a clip that fails approval because it predates the current pip
   5. The previous file goes to <library>/.originals/; the clip keeps its id, path and publications.
 
 Raises RepairError with a readable reason (e.g. no facecam in this footage) instead of half-fixing.
+
+edit_pass is the lighter fix behind "Needs edit": the hook and/or the upload channel's logo (Channels page) burned onto the finished file.
 """
 import asyncio
 import json
@@ -114,3 +116,75 @@ async def repair_clip(clip_id: str, source: Optional[str] = None, source_offset:
         return await library.get_library_clip(clip_id)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def logo_overlay() -> str:
+    """The logo's filter: input [1:v] is the PNG, [v] the picture so far; it must end in [out].
+    Top right of the blurred top band, 200px down so the platform's own top icons don't cover it; 140px wide, 85% opaque."""
+    return "[1:v]scale=140:-1,format=rgba,colorchannelmixer=aa=0.85[l];[v][l]overlay=W-w-48:200[out]"
+
+
+def brand_file(path: str, hook: Optional[str], logo: Optional[str]) -> None:
+    """One encode over the finished file: the hook for its first 1.5s and/or the logo the whole clip. Captions, effects
+    and audio are untouched (audio copied). The previous file goes to <library>/.originals/, as repair_clip does."""
+    vf, tf = copywriter.hook_drawtext(hook) if hook else ("null", None)
+    fc = f"[0:v]{vf}[v];" + (logo_overlay() if logo else "[v]null[out]")
+    out = path[:-4] + ".edit.mp4"
+    try:
+        r = subprocess.run([ffbin.ffmpeg(), "-v", "error", "-y", "-i", path, *(["-i", logo] if logo else []), "-filter_complex", fc,
+                            "-map", "[out]", "-map", "0:a?", *render.ENCODERS["libx264"], "-pix_fmt", "yuv420p", "-c:a", "copy",
+                            "-movflags", "+faststart", out], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RepairError(f"ffmpeg: {r.stderr[-300:]}")
+        originals = os.path.join(library.DEFAULT_LIBRARY_DIR, ".originals")
+        os.makedirs(originals, exist_ok=True)
+        keep = os.path.join(originals, os.path.basename(path))
+        if not os.path.exists(keep):
+            shutil.copy2(path, keep)
+        os.replace(out, path)
+    finally:
+        if tf:
+            os.unlink(tf)
+        if os.path.exists(out):
+            os.remove(out)
+
+
+async def edit_pass(clip_id: str, fixes: list[str]) -> dict:
+    """What "Needs edit" can do by itself: burn the hook ("hook") and the upload channel's logo ("branding").
+    "originality" is a take in the owner's words (commentary.py), so it stays a note. Never approves; the result,
+    or why a fix was skipped, is in edit_notes.edit_pass."""
+    clip = await library.get_library_clip(clip_id)
+    notes = clip.get("edit_notes") or {}
+    result: dict = {"at": library.now(), "skipped": []}
+    try:
+        dest = next(iter(clip["publications"]), None)  # ponytail: a petal has one upload channel today
+        want_logo, want_hook = "branding" in fixes, "hook" in fixes
+        hook = clip.get("hook") if want_hook and not notes.get("hook_burned") else None
+        logo = library.logo_path(dest["destination_id"]) if dest else ""
+        logo = logo if want_logo and not notes.get("logo_burned") and os.path.exists(logo) else None
+        if want_logo and not logo:
+            result["skipped"].append("branding: logo already on screen" if notes.get("logo_burned") else
+                                     f"branding: {dest['destination_name'] if dest else 'its upload channel'} has no logo yet: add one on the Channels page")
+        if want_hook and not hook:
+            result["skipped"].append("hook: already on screen" if notes.get("hook_burned") else "hook: none written")
+        if hook or logo:
+            await asyncio.to_thread(brand_file, clip["abs_path"], hook, logo)
+            result.update(hook=bool(hook), logo=dest["destination_name"] if logo else None)
+    except Exception as e:  # always leave a result, never a pass stuck on "running"
+        result["error"] = (str(e) or type(e).__name__)[-300:]
+    done = {**({"hook_burned": True} if result.get("hook") else {}), **({"logo_burned": result["logo"]} if result.get("logo") else {})}
+    await library._exec("UPDATE clips SET edit_notes = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps({**notes, **done, "edit_pass": result}), library.now(), clip_id))
+    return await library.get_library_clip(clip_id)
+
+
+_running: dict = {}  # clip id -> its pass; also keeps the task from being garbage-collected
+
+
+async def start_edit_pass(clip_id: str, fixes: list[str]) -> None:
+    """Mark the pass running (the drawer polls it) and run it in the background. The caller refuses a second one."""
+    notes = (await library.get_library_clip(clip_id)).get("edit_notes") or {}
+    await library._exec("UPDATE clips SET edit_notes = ? WHERE id = ?",
+                        (json.dumps({**notes, "edit_pass": {"running": True, "at": library.now()}}), clip_id))
+    _running[clip_id] = asyncio.create_task(edit_pass(clip_id, fixes))
+    _running[clip_id].add_done_callback(lambda _: _running.pop(clip_id, None))

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Pencil, Plus, RotateCw, X } from "lucide-react";
 import {
     LibraryClip, Destination, PublicationStatus, ReviewStatus, PUBLICATION_STATUSES, STATUS_META,
-    videoUrl, revealClip, patchClip, setPublication, createDestination, publishText, fmtDuration, fmtDate, retryPublication,
+    videoUrl, revealClip, patchClip, markNeedsEdit, getClip, setPublication, createDestination, publishText, fmtDuration, fmtDate, retryPublication,
 } from "@/lib/library";
 import { CopyButton, StatusChip, inputCls, btnPrimary, btnGhost } from "./ui";
 
@@ -227,6 +227,55 @@ function PublicationRow({ clip, dest, onSaved }: { clip: LibraryClip; dest: Dest
     );
 }
 
+const FIXES = ["branding", "hook", "originality"] as const;
+type EditPass = { running?: boolean; at?: string; hook?: boolean; logo?: string | null; skipped?: string[]; error?: string };
+
+// Approved in principle, but needs our branding, a stronger hook or more originality first: held out of scheduling,
+// and the edit pass burns what it can (hook, the upload channel's logo). Approving it again is still a person's click.
+function NeedsEdit({ clip, onChanged }: { clip: LibraryClip; onChanged: (c: LibraryClip) => void }) {
+    const [fixes, setFixes] = useState<string[]>([...FIXES]);
+    const [note, setNote] = useState("");
+    const [err, setErr] = useState("");
+    const pass = clip.edit_notes?.edit_pass as EditPass | undefined;
+    // a pass outlives no backend restart: after 10 minutes "running" means it was cut off
+    const [openedAt] = useState(() => Date.now());
+    const running = !!pass?.running && openedAt - new Date((pass.at ?? "").replace(" ", "T")).getTime() < 10 * 60_000;
+    useEffect(() => {
+        if (!running) return;
+        const t = setInterval(() => getClip(clip.id).then(onChanged).catch(() => {}), 3000);
+        return () => clearInterval(t);
+    }, [running, clip.id, onChanged]);
+    const mark = async () => {
+        setErr("");
+        try { onChanged(await markNeedsEdit(clip.id, fixes, note)); setNote(""); } catch (e) { setErr((e as Error).message); }
+    };
+    const added = [pass?.hook && "hook on screen 0-1.5s", pass?.logo && `logo ${pass.logo}`].filter(Boolean);
+    return (
+        <div className="mt-3 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+                {FIXES.map((f) => (
+                    <button key={f} aria-pressed={fixes.includes(f)} onClick={() => setFixes((x) => (x.includes(f) ? x.filter((y) => y !== f) : [...x, f]))}
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize transition ${fixes.includes(f) ? "bg-orange-500/20 text-orange-200" : "bg-white/5 text-slate-500"}`}>
+                        {f}
+                    </button>
+                ))}
+                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything else to fix" className={`${inputCls} !py-1 min-w-[140px] flex-1 text-xs`} aria-label="What else needs editing" />
+                <button onClick={mark} disabled={running || (!fixes.length && !note.trim())} className={`${btnGhost} !py-1 text-xs text-orange-300`}>
+                    <Pencil className="h-3.5 w-3.5" /> Needs edit
+                </button>
+            </div>
+            {pass && (
+                <p className="text-xs text-slate-400">
+                    Edit pass: {running ? "running…" : pass.running ? "cut off before it finished; mark it again" : pass.error ? `failed: ${pass.error}`
+                        : [added.length ? `added ${added.join(", ")}` : "nothing added", ...(pass.skipped ?? [])].join(" · ")}
+                    {clip.review_status === "needs_edit" && !running && ". Approve it when it's ready."}
+                </p>
+            )}
+            {err && <p className="text-xs text-rose-300">{err}</p>}
+        </div>
+    );
+}
+
 export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChanged, onDestinationsChanged }: Props) {
     const [revealMsg, setRevealMsg] = useState("");
     const [newDest, setNewDest] = useState("");
@@ -279,6 +328,8 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
                     <span className="truncate text-xs text-slate-400">
                         {clip.channel_name ?? "No channel"} · {fmtDuration(clip.duration)} · {fmtDate(clip.created_at)}
                     </span>
+                    {/* the short id: what Claude Code takes (needs_edit.py), the file name's suffix, and searchable */}
+                    <CopyButton text={clip.id.slice(0, 8)} label={`#${clip.id.slice(0, 8)}`} className="!py-1 font-mono text-xs" />
                     <div className="ml-auto flex items-center gap-1">
                         <button disabled={!onPrev} onClick={onPrev} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Previous petal (←)"><ChevronLeft className="h-4 w-4" /></button>
                         <button disabled={!onNext} onClick={onNext} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30" aria-label="Next petal (→)"><ChevronRight className="h-4 w-4" /></button>
@@ -349,6 +400,7 @@ export function ClipDrawer({ clip, destinations, onClose, onPrev, onNext, onChan
                                     </button>
                                 ))}
                             </div>
+                            {clip.status !== "published" && <NeedsEdit key={clip.id} clip={clip} onChanged={onChanged} />}
                         </section>
 
                         <section>

@@ -1,6 +1,6 @@
 import { apiFetch, getApiBaseUrl } from "./api";
 
-export type ReviewStatus = "generated" | "ready" | "rejected";
+export type ReviewStatus = "generated" | "ready" | "needs_edit" | "rejected";
 export type PublicationStatus = "not_uploaded" | "uploaded" | "scheduled" | "published" | "failed";
 export type ClipStatus = ReviewStatus | Exclude<PublicationStatus, "not_uploaded">;
 
@@ -215,6 +215,9 @@ export const patchClip = (id: string, body: Partial<Pick<LibraryClip, "review_st
     req<LibraryClip>(`/api/library/clips/${id}`, json("PATCH", body));
 export const bulkStatus = (clip_ids: string[], review_status: ReviewStatus) =>
     req<{ updated: number; skipped: Record<string, string[]> }>(`/api/library/clips/bulk-status`, json("POST", { clip_ids, review_status }));
+// approved in principle, held back until it gets the fixes; the edit pass burns what it can (hook, logo)
+export const markNeedsEdit = (id: string, fixes: string[], note: string) =>
+    req<LibraryClip>(`/api/library/clips/${id}/needs-edit`, json("POST", { fixes, note }));
 export const setPublication = (clipId: string, destId: string, body: Pick<Publication, "status" | "url" | "platform_video_id" | "notes"> & { upload_date?: string | null; scheduled_at?: string | null }) =>
     req<LibraryClip>(`/api/library/clips/${clipId}/publications/${destId}`, json("PUT", body));
 export const revealClip = (id: string) => req<{ path: string }>(`/api/library/clips/${id}/reveal`, { method: "POST" });
@@ -234,6 +237,11 @@ export const disconnectInstagram = (destId: string) => req<{ connected: boolean 
 export const listStrategies = () => req<StrategyInfo[]>(`/api/strategies`);
 export const getPublisherStatus = () => req<PublisherStatus>(`/api/publisher/status`);
 export const connectUrl = (destId: string) => `${getApiBaseUrl()}/api/destinations/${destId}/connect`;
+// the logo the edit pass burns onto "Needs edit" petals: the channel's own picture (fetch) or any image you upload
+export const logoUrl = (destId: string) => `${getApiBaseUrl()}/api/destinations/${destId}/logo`;
+export const fetchLogo = (destId: string) => req<{ success: boolean }>(`/api/destinations/${destId}/logo/fetch`, { method: "POST" });
+export const uploadLogo = (destId: string, file: File) =>
+    req<{ success: boolean }>(`/api/destinations/${destId}/logo`, { method: "PUT", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } });
 export const disconnectDestination = (destId: string) => req<{ success: boolean }>(`/api/destinations/${destId}/disconnect`, { method: "POST" });
 export const retryPublication = (clipId: string, destId: string) => req<LibraryClip>(`/api/library/clips/${clipId}/publications/${destId}/retry`, { method: "POST" });
 export const listRoutes = () => req<Route[]>(`/api/routes`);
@@ -253,6 +261,7 @@ export const retryJob = (id: string) => req<{ success: boolean }>(`/api/producti
 export const STATUS_META: Record<ClipStatus | PublicationStatus, { label: string; dot: string; chip: string }> = {
     generated: { label: "Needs review", dot: "bg-slate-400", chip: "bg-slate-500/15 text-slate-300 ring-slate-400/25" },
     ready: { label: "Approved", dot: "bg-violet-400", chip: "bg-violet-500/15 text-violet-300 ring-violet-400/30" },
+    needs_edit: { label: "Needs edit", dot: "bg-orange-400", chip: "bg-orange-500/15 text-orange-300 ring-orange-400/30" },
     rejected: { label: "Rejected", dot: "bg-rose-400", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
     not_uploaded: { label: "Not uploaded", dot: "bg-slate-600", chip: "bg-white/5 text-slate-400 ring-white/10" },
     uploaded: { label: "Uploaded", dot: "bg-sky-400", chip: "bg-sky-500/15 text-sky-300 ring-sky-400/30" },
@@ -261,7 +270,7 @@ export const STATUS_META: Record<ClipStatus | PublicationStatus, { label: string
     failed: { label: "Failed", dot: "bg-red-500", chip: "bg-red-500/15 text-red-300 ring-red-400/30" },
 };
 
-export const CLIP_STATUSES: ClipStatus[] = ["generated", "ready", "scheduled", "uploaded", "published", "failed", "rejected"];
+export const CLIP_STATUSES: ClipStatus[] = ["generated", "ready", "needs_edit", "scheduled", "uploaded", "published", "failed", "rejected"];
 export const PUBLICATION_STATUSES: PublicationStatus[] = ["not_uploaded", "scheduled", "uploaded", "published", "failed"];
 
 export const fmtDuration = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;

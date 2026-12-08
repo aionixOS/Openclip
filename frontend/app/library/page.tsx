@@ -46,7 +46,7 @@ function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; sel
             </button>
             <button onClick={onOpen} className="flex flex-1 flex-col gap-1 p-3 text-left">
                 <span className="line-clamp-2 text-sm font-semibold leading-snug text-white">{clip.title}</span>
-                <span className="truncate text-xs text-slate-400">{clip.channel_name ?? "No channel"} · {fmtDate(clip.created_at)}</span>
+                <span className="truncate text-xs text-slate-400">{clip.channel_name ?? "No channel"} · {fmtDate(clip.created_at)} · <span className="font-mono">#{clip.id.slice(0, 8)}</span></span>
                 {clip.publications.some((p) => p.status !== "not_uploaded") && (
                     <span className="mt-1 flex flex-wrap gap-1">
                         {clip.publications.filter((p) => p.status !== "not_uploaded").map((p) => (
@@ -64,7 +64,7 @@ function ClipTile({ clip, selected, onToggle, onOpen }: { clip: LibraryClip; sel
 // Pending / Published / Rejected, as on Originals; the status chips narrow within the chosen tab.
 // Uploaded (on YouTube, not public yet) counts as published.
 const TABS = {
-    pending: { label: "Budding", statuses: ["generated", "ready", "scheduled", "failed"] as ClipStatus[] },
+    pending: { label: "Budding", statuses: ["generated", "ready", "needs_edit", "scheduled", "failed"] as ClipStatus[] },
     published: { label: "In bloom", statuses: ["uploaded", "published"] as ClipStatus[] },
     rejected: { label: "Pruned", statuses: ["rejected"] as ClipStatus[] },
 };
