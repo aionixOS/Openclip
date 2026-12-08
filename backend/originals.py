@@ -162,6 +162,24 @@ def destination_problems(dest: Optional[dict], rights: dict, dest_id: str = "") 
 PETAL_PLATFORMS = ("instagram", "youtube")  # where a petal can go; anything else fails closed
 
 
+def _clip_problem(c: dict, platform: Optional[str]) -> Optional[str]:
+    """petal_problem on a _clip_rows row already loaded."""
+    if platform not in PETAL_PLATFORMS:
+        return f"petals can only go to Instagram or YouTube, not {platform or 'an unknown platform'}"
+    if c["review_status"] == "rejected":
+        return "the clip was rejected"
+    ok, why = library.source_rights_ok(c, platform)
+    return None if ok else why
+
+
+async def petal_problem(clip_id: str, platform: Optional[str]) -> Optional[str]:
+    """Why one of our own clips can't go to platform, checked live against the Channels page's record; None when it can."""
+    if platform not in PETAL_PLATFORMS:
+        return _clip_problem({}, platform)
+    rows = await library._clip_rows("WHERE c.id = ?", (clip_id,))
+    return _clip_problem(rows[0], platform) if rows else "no such clip in Content Garden"
+
+
 async def petal_problems(rights: dict, platform: Optional[str]) -> list[str]:
     """Rights rows naming one of our own clips (refId 'petal:<clip id>') are checked live against the Channels page's record,
     never the sender's word: a manifest can't vouch for a petal, and a campaign that ends later blocks approval and upload.
@@ -169,18 +187,8 @@ async def petal_problems(rights: dict, platform: Optional[str]) -> list[str]:
     out = []
     for a in rights.get("assets") or []:
         ref = (a.get("refId") or "") if isinstance(a, dict) else ""
-        if not ref.startswith("petal:"):
-            continue
-        if platform not in PETAL_PLATFORMS:
-            out.append(f"{ref}: petals can only go to Instagram or YouTube, not {platform or 'an unknown platform'}")
-            continue
-        rows = await library._clip_rows("WHERE c.id = ?", (ref[len("petal:"):],))
-        if not rows:
-            out.append(f"{ref}: no such clip in Content Garden")
-        elif rows[0]["review_status"] == "rejected":
-            out.append(f"{ref}: the clip was rejected")
-        elif not (r := library.source_rights_ok(rows[0], platform))[0]:
-            out.append(f"{ref}: {r[1]}")
+        if ref.startswith("petal:") and (why := await petal_problem(ref[len("petal:"):], platform)):
+            out.append(f"{ref}: {why}")
     return out
 
 
@@ -325,8 +333,63 @@ async def api_v1_list():
 async def api_v1_destinations():
     """Upload channels for agents (mcp): whether each takes originals, is monetised and is connected. No account or token data."""
     return [{"id": d["id"], "name": d["name"], "allowOriginal": bool(d["allow_original"]), "monetised": bool(d["monetised"]),
-             "connected": os.path.exists(publisher.token_path(d["id"]))}
-            for d in await library._rows("SELECT id, name, allow_original, monetised FROM destinations ORDER BY name")]
+             "platform": d["platform"], "connected": os.path.exists(publisher.token_path(d["id"]))}
+            for d in await library._rows("SELECT id, name, platform, allow_original, monetised FROM destinations ORDER BY name")]
+
+
+async def _petal_platform(destination: str) -> str:
+    d = await library._rows("SELECT platform FROM destinations WHERE id = ?", (destination,)) if destination else []
+    if not d:
+        raise HTTPException(400, "destination must be the id of an upload channel")
+    return d[0]["platform"]
+
+
+async def _used_petals() -> set[str]:
+    """Clip ids a stored original already names (refId 'petal:<id>'). Creative Studio's own records of petals it used are its to check."""
+    used = set()
+    for a in await library._rows("SELECT manifest FROM original_assets"):
+        for x in json.loads(a["manifest"])["rights"].get("assets") or []:
+            if isinstance(x, dict) and str(x.get("refId") or "").startswith("petal:"):
+                used.add(x["refId"][len("petal:"):])
+    return used
+
+
+def _sha256(path: str) -> tuple[str, int]:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest(), os.fstat(f.fileno()).st_size  # file_digest reads in chunks
+
+
+@router.get("/api/v1/petals")
+async def api_v1_petals(destination: str = ""):
+    """Petals Creative Studio may cut from for this destination, best first: cleared for its platform (petal_problem), not
+    rejected, the file on disk, and not named by a stored original. No paths: GET /api/v1/petals/{clip_id} gives one."""
+    platform, used = await _petal_platform(destination), await _used_petals()
+    rows = [c for c in await library._clip_rows("WHERE c.review_status != 'rejected'")
+            if c["id"] not in used and _clip_problem(c, platform) is None and c.get("abs_path") and os.path.isfile(c["abs_path"])]
+    rows.sort(key=lambda c: -(c.get("moment_score") or c.get("viral_score") or 0))
+    return [{"clipId": c["id"], "title": c["title"], "durationS": c["duration"], "rights": c["source_rights"], "holder": c["channel_name"],
+             "commercial": library.rights_commercial(c["source_rights"])} for c in rows]
+
+
+@router.get("/api/v1/petals/{clip_id}")
+async def api_v1_petal(clip_id: str, destination: str = ""):
+    """One petal, checked live for the destination's platform, with what Creative Studio needs to cut from it and cite it.
+    A cleared petal whose file is gone is not ok either."""
+    platform = await _petal_platform(destination)
+    rows = await library._clip_rows("WHERE c.id = ?", (clip_id,))
+    if not rows:
+        raise HTTPException(404, "No such clip")
+    c, path = rows[0], rows[0].get("abs_path")
+    on_disk = bool(path) and os.path.isfile(path)
+    problem = _clip_problem(c, platform) or (None if on_disk else "the clip's file is missing on disk")
+    sha, size = await asyncio.to_thread(_sha256, path) if on_disk else (None, None)
+    try:
+        licence = json.loads(c.get("source_license") or "")["license"]
+    except (ValueError, KeyError, TypeError):
+        licence = None
+    return {"ok": problem is None, "problem": problem, "platform": platform, "path": path, "sha256": sha, "bytes": size,
+            "durationS": c["duration"], "rights": c["source_rights"], "licence": licence, "holder": c["channel_name"],
+            "commercial": library.rights_commercial(c["source_rights"])}
 
 
 @router.get("/api/originals/{pub_id}/video")
