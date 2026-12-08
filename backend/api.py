@@ -80,6 +80,7 @@ import originals  # type: ignore
 import instagram  # type: ignore
 import trends  # type: ignore
 import research  # type: ignore
+import style_library  # type: ignore
 import ingest  # type: ignore
 import json
 import numpy as np
@@ -131,6 +132,7 @@ app.include_router(publisher.router)
 app.include_router(instagram.router)
 app.include_router(trends.router)
 app.include_router(research.router)
+app.include_router(style_library.router)
 app.include_router(originals.router)
 app.include_router(ingest.router)
 

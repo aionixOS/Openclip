@@ -2,21 +2,23 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowUpRight, ExternalLink, RefreshCw } from "lucide-react";
-import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, useReelPreview } from "@/components/library/ui";
 import { ChannelResearch, ChannelTrends, LaunchItem, ReelItem, ResearchChannel, TrendVideo, getResearch, listResearch, listTrends, queueTrend, refreshTrends, setTrendKeywords } from "@/lib/trends";
 
 const n = (x: number) => (x >= 1e6 ? `${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `${Math.round(x / 1e3)}K` : String(x));
 
 function Videos({ title, items, metric, onQueue }: { title: string; items: TrendVideo[]; metric: (v: TrendVideo) => string; onQueue: (v: TrendVideo) => void }) {
+    const { preview, dialog } = useReelPreview();
     if (!items.length) return null;
     return (
         <section>
+            {dialog}
             <h3 className="mb-2 text-sm font-semibold text-white">{title}</h3>
             <ul className="divide-y divide-white/[0.06] text-sm">
                 {items.map((v) => (
                     <li key={v.id} className="flex items-center gap-3 py-2">
                         <span className="w-24 flex-none font-mono text-xs text-emerald-300">{metric(v)}</span>
-                        <a href={v.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-slate-200 hover:text-white">{v.title}
+                        <a href={v.url} target="_blank" rel="noreferrer" onClick={preview(v.url)} title="Play it here (Cmd-click opens YouTube)" className="min-w-0 flex-1 truncate text-slate-200 hover:text-white">{v.title}
                             <span className="ml-2 text-xs text-slate-500">{v.channel} · {n(v.views)} views</span><ExternalLink className="ml-1 inline h-3 w-3 text-slate-500" /></a>
                         {v.tracked_channel_id && !v.live_now && <button onClick={() => onQueue(v)} className={`${btnGhost} !py-1 text-xs`}>Cut petals</button>}
                     </li>
@@ -106,6 +108,7 @@ function Launches({ items, name }: { items: LaunchItem[]; name: string }) {
 // Hooks or memes, most shared first; hooks filter by formula.
 function Reels({ kind, items, lib, name }: { kind: "hook" | "meme"; items: ReelItem[]; lib: NonNullable<ChannelResearch["libraries"]["trends"]>; name: string }) {
     const [formula, setFormula] = useState("");
+    const { preview, dialog } = useReelPreview();
     const all = [...items].sort((a, b) => (count(b.shares) ?? -1) - (count(a.shares) ?? -1)); // most shared first; "not shown" last
     const formulas = Object.entries(items.reduce<Record<string, number>>((a, h) => ({ ...a, [h.title]: (a[h.title] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
     const rows = kind === "hook" && formula ? all.filter((r) => r.title === formula) : all;
@@ -128,7 +131,7 @@ function Reels({ kind, items, lib, name }: { kind: "hook" | "meme"; items: ReelI
                         const ratio = kind === "meme" && count(r.likes) && count(r.shares) ? count(r.shares)! / count(r.likes)! : null;
                         return (
                             <li key={r.id}>
-                                <a href={r.url} target="_blank" rel="noreferrer" title={`Open @${r.creator}'s reel on Instagram in a new tab`}
+                                <a href={r.url} target="_blank" rel="noreferrer" onClick={preview(r.url)} title={`Play @${r.creator}'s reel here (Cmd-click opens Instagram)`}
                                     className="group flex items-start gap-4 rounded-xl px-3 py-3 transition-colors hover:bg-white/[0.04] active:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70">
                                     <span className="min-w-0 flex-1">
                                         <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">{r.title}{igBadge}</span>
@@ -136,7 +139,7 @@ function Reels({ kind, items, lib, name }: { kind: "hook" | "meme"; items: ReelI
                                         <span className="mt-1 flex items-center gap-1 text-xs text-slate-500 group-hover:text-slate-300">
                                             @{r.creator} · seen {r.seen}
                                             <ArrowUpRight aria-hidden className="h-3 w-3 transition-transform group-hover:-translate-y-px group-hover:translate-x-px motion-reduce:transition-none" />
-                                            <span className="sr-only">(opens in a new tab)</span>
+                                            <span className="sr-only">(plays the reel here)</span>
                                         </span>
                                     </span>
                                     <span className="w-28 flex-none text-right">
@@ -152,6 +155,7 @@ function Reels({ kind, items, lib, name }: { kind: "hook" | "meme"; items: ReelI
                     })}
                 </ul>
             ) : <Empty>No {kind}s this week. The scout runs every Friday at 7:30 pm.</Empty>}
+            {dialog}
             <p className="text-xs text-slate-500">
                 {all.length > 0 && all.length < KEEP && `${all.length} of up to ${KEEP}: fewer reels qualified this week. `}
                 Shares and likes are as Instagram showed them, among the {lib.last_run.reels_viewed} reels the scout browsed for {name}, not all of Instagram. Texts are paraphrases.
