@@ -257,6 +257,11 @@ POLICY: dict[tuple[str, str], frozenset] = {
     # research index (research.py): read-only and spends nothing, so agents (mcp) may read it too, e.g. to pick a reel topic
     ("GET", "/api/research"): UI_MCP,
     ("GET", "/api/research/{channel}"): UI_MCP,
+    # Library page (style_library.py): the Reel Style Library on disk and Creative Studio's template and style libraries, read-only
+    ("GET", "/api/style-library/reel-styles"): UI,
+    ("GET", "/api/style-library/reel-styles/{style_id}/demo"): UI,
+    ("GET", "/api/style-library/creative-studio"): UI,
+    ("GET", "/api/style-library/music-accounts"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
     # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags
     ("POST", "/api/v1/ingest"): UI_CS,

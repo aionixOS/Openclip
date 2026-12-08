@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Check, Copy, X } from "lucide-react";
 import { STATUS_META, ClipStatus, PublicationStatus } from "@/lib/library";
 
 export function StatusChip({ status, className = "" }: { status: ClipStatus | PublicationStatus; className?: string }) {
@@ -87,3 +87,38 @@ export const btnCls =
 export const btnPrimary = `${btnCls} bg-primary text-white hover:bg-primary/90 shadow-[0_0_24px_rgba(46,29,237,0.35)]`;
 export const btnGhost = `${btnCls} bg-white/5 text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/10`;
 export const card = "rounded-2xl bg-white/[0.03] ring-1 ring-inset ring-white/[0.08]";
+
+// An Instagram post or reel, or a YouTube video, as its embed URL; null for any other link.
+export const embedUrl = (url: string) => {
+    const ig = url.match(/instagram\.com\/(?:[\w.]+\/)?(?:p|reels?)\/([\w-]+)/);
+    if (ig) return `https://www.instagram.com/p/${ig[1]}/embed/`;
+    const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
+    return yt ? `https://www.youtube.com/embed/${yt[1]}?autoplay=1` : null;
+};
+
+function ReelDialog({ url, onClose }: { url: string; onClose: () => void }) {
+    const ref = useRef<HTMLDialogElement>(null);
+    useEffect(() => { ref.current?.showModal(); }, []);
+    return (
+        <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current.close()} aria-label="Video preview"
+            className="m-auto rounded-2xl bg-slate-950 p-0 text-white ring-1 ring-white/10 backdrop:bg-black/70">
+            <div className="flex items-center justify-between gap-4 px-4 py-2 text-sm">
+                <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-slate-300 hover:text-white">Open on {url.includes("instagram.com") ? "Instagram" : "YouTube"}<ArrowUpRight aria-hidden className="h-3.5 w-3.5" /></a>
+                <button onClick={() => ref.current?.close()} aria-label="Close preview" className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+            <iframe src={embedUrl(url)!} title="Video preview" allow="autoplay; encrypted-media; picture-in-picture; clipboard-write" allowFullScreen
+                className={`block ${url.includes("instagram.com") ? "h-[min(80vh,760px)] w-[min(92vw,420px)] bg-white" : "aspect-video w-[min(92vw,960px)] bg-black"}`} />
+        </dialog>
+    );
+}
+
+// Instagram and YouTube links open in a popup on the page (Cmd/Ctrl/Shift-click or middle-click still opens the site); other links stay links.
+export function useReelPreview() {
+    const [url, setUrl] = useState<string | null>(null);
+    const preview = (href: string) => (e: React.MouseEvent) => {
+        if (!embedUrl(href) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        setUrl(href);
+    };
+    return { preview, dialog: url ? <ReelDialog url={url} onClose={() => setUrl(null)} /> : null };
+}
