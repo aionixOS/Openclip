@@ -251,6 +251,9 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("POST", "/api/trends/queue"): UI,
     ("GET", "/api/trends/library"): UI,  # the Instagram scout's per-channel trends.json, read-only
     ("GET", "/api/trends/library/{channel}"): UI,
+    # research index (research.py): read-only and spends nothing, so agents (mcp) may read it too, e.g. to pick a reel topic
+    ("GET", "/api/research"): UI_MCP,
+    ("GET", "/api/research/{channel}"): UI_MCP,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
     # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags
     ("POST", "/api/v1/ingest"): UI_CS,
