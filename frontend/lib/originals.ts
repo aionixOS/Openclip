@@ -46,6 +46,7 @@ export interface OriginalPublication {
     tags: string[];
     privacy: Privacy;
     publish_at: string | null;
+    trial: boolean; // Instagram only: a Trial Reel, shown to non-followers first
     approved: boolean;
     approved_by: string | null;
     approved_at: string | null;
@@ -67,7 +68,7 @@ export interface OriginalPublication {
     updated_at: string;
 }
 
-export type CopyInput = Pick<OriginalPublication, "title" | "description" | "caption" | "hashtags" | "tags" | "privacy" | "publish_at">;
+export type CopyInput = Pick<OriginalPublication, "title" | "description" | "caption" | "hashtags" | "tags" | "privacy" | "publish_at" | "trial">;
 
 export const listOriginals = () => req<OriginalPublication[]>(`/api/originals`);
 export const editOriginal = (id: string, body: CopyInput) =>

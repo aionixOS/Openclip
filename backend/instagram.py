@@ -241,14 +241,16 @@ def threads_text(clip: dict, paid: bool) -> str:
     return "\n\n".join(x for x in head + [desc, tag] if x)[:500]  # [:500]: a title alone can't break the limit
 
 
-def prepare(token: str, user_id: str, path: str, text: str, base: str = GRAPH) -> str:
-    """Hand Meta the video and wait until it's processed. Nothing is public yet, so a failure here is safe to retry."""
+def prepare(token: str, user_id: str, path: str, text: str, base: str = GRAPH, trial: bool = False) -> str:
+    """Hand Meta the video and wait until it's processed. Nothing is public yet, so a failure here is safe to retry.
+    trial: a Trial Reel (non-followers first). MANUAL = a person graduates it to followers in the app; there is no API for that."""
     th = base == THREADS
     with serve(path) as url:
         if th:
             cid = _call("POST", f"{user_id}/threads", token, base, media_type="VIDEO", video_url=url, text=text)["id"]
         else:
-            cid = _call("POST", f"{user_id}/media", token, base, media_type="REELS", video_url=url, caption=text, share_to_feed="true")["id"]
+            cid = _call("POST", f"{user_id}/media", token, base, media_type="REELS", video_url=url, caption=text, share_to_feed="true",
+                        **({"trial_params": json.dumps({"graduation_strategy": "MANUAL"})} if trial else {}))["id"]
         return _wait(token, cid, base)
 
 
@@ -273,13 +275,14 @@ def _media(path: str, url: str) -> dict:
     return {"image_url": url} if path.endswith(".jpg") else {"video_url": url}
 
 
-def prepare_media(token: str, user_id: str, fmt: str, paths: list[str], text: str, base: str = GRAPH, audio: Optional[dict] = None) -> str:
+def prepare_media(token: str, user_id: str, fmt: str, paths: list[str], text: str, base: str = GRAPH, audio: Optional[dict] = None,
+                  trial: bool = False) -> str:
     """An Instagram container for an original of any format, processed and ready for publish(). Nothing is public yet.
     reel: as prepare(), plus audio_configuration when a track was picked (Meta refuses the Reel if the track is gone: it never
     posts without it). post: one JPEG with the caption. story: one JPEG or video, no caption (Stories have none).
     carousel: each piece is its own container, fetched while its own tunnel is up, then a parent with the caption."""
     if fmt == "reel" and not audio:
-        return prepare(token, user_id, paths[0], text, base)
+        return prepare(token, user_id, paths[0], text, base, trial)
     if fmt == "carousel":
         kids = []
         for path in paths:
@@ -291,6 +294,8 @@ def prepare_media(token: str, user_id: str, fmt: str, paths: list[str], text: st
               "post": {"caption": text}, "story": {"media_type": "STORIES"}}[fmt]
     if fmt == "reel":
         params["audio_configuration"] = json.dumps({k: audio[k] for k in ("audio_id", "audio_volume", "video_volume")}, separators=(",", ":"))
+        if trial:
+            params["trial_params"] = json.dumps({"graduation_strategy": "MANUAL"})
     with serve(paths[0]) as url:
         return _wait(token, _call("POST", f"{user_id}/media", token, base, **params, **_media(paths[0], url))["id"], base)
 

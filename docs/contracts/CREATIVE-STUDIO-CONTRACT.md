@@ -127,7 +127,7 @@ There is exactly one required human step: **Approve to publish, in OpenClip.**
   - privacy;
   - time or schedule;
   - rights and compliance status (the `rights` block, attribution lines and reasons).
-- **An approval is a record:** `{publicationId, approvedBy, approvedAt, approvalHash}`. `approvalHash = sha256` of the canonical JSON of `{contentId, destinationId, platform, account, title, description, caption, hashtags, tags, thumbnail sha256, privacy, publishAt}`.
+- **An approval is a record:** `{publicationId, approvedBy, approvedAt, approvalHash}`. `approvalHash = sha256` of the canonical JSON of `{contentId, destinationId, platform, account, title, description, caption, hashtags, tags, thumbnail sha256, privacy, publishAt}`. When the person marks an Instagram publication as a Trial Reel, `trial: true` is added to that JSON (absent otherwise, so earlier approvals keep their hash).
 - **Before every platform call, the publisher recomputes `approvalHash`.** A mismatch means a material change, so it returns the publication to `awaiting_approval` and does not upload.
 - **Only a human session principal can approve,** never the Creative Studio or MCP principals.
 - **After approval, the publisher retries, schedules and verifies without asking again.**
