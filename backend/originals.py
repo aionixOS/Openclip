@@ -155,6 +155,31 @@ def destination_problems(dest: Optional[dict], rights: dict, dest_id: str = "") 
     return out
 
 
+PETAL_PLATFORMS = ("instagram", "youtube")  # where a petal can go; anything else fails closed
+
+
+async def petal_problems(rights: dict, platform: Optional[str]) -> list[str]:
+    """Rights rows naming one of our own clips (refId 'petal:<clip id>') are checked live against the Channels page's record,
+    never the sender's word: a manifest can't vouch for a petal, and a campaign that ends later blocks approval and upload.
+    Only narrows: a passing petal never stands in for publishable, verdict or commercial (rights_problems still runs)."""
+    out = []
+    for a in rights.get("assets") or []:
+        ref = (a.get("refId") or "") if isinstance(a, dict) else ""
+        if not ref.startswith("petal:"):
+            continue
+        if platform not in PETAL_PLATFORMS:
+            out.append(f"{ref}: petals can only go to Instagram or YouTube, not {platform or 'an unknown platform'}")
+            continue
+        rows = await library._clip_rows("WHERE c.id = ?", (ref[len("petal:"):],))
+        if not rows:
+            out.append(f"{ref}: no such clip in Content Garden")
+        elif rows[0]["review_status"] == "rejected":
+            out.append(f"{ref}: the clip was rejected")
+        elif not (r := library.source_rights_ok(rows[0], platform))[0]:
+            out.append(f"{ref}: {r[1]}")
+    return out
+
+
 def _dest_of(p: dict) -> Optional[dict]:
     """A publication row's destination fields (LEFT JOINed: None when the destination was deleted)."""
     return None if p["destination_name"] is None else {"name": p["destination_name"], "allow_original": p["allow_original"], "monetised": p["monetised"]}
@@ -383,7 +408,7 @@ async def api_approve(pub_id: str, request: Request):
     rights = json.loads(p["manifest"])["rights"]
     if problems := copy_problems(p, rights):
         raise HTTPException(400, "Can't approve: " + "; ".join(problems))
-    if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]):
+    if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]) + await petal_problems(rights, p["platform"]):
         raise HTTPException(422, "Can't approve: " + "; ".join(problems))
     await library._exec("""UPDATE original_publications SET status = 'approved', approved_by = ?, approved_at = ?, approval_hash = ?,
                            error = NULL, updated_at = ? WHERE id = ? AND status = 'awaiting_approval'""",
@@ -483,7 +508,7 @@ async def post_reel(p: dict, rights: dict) -> None:
         return
     q = await _pub(p["id"])  # processing can take 15 minutes: check again right before the call that can't be undone
     tok = instagram._load_token(p["destination_id"])
-    problems = destination_problems(_dest_of(q), rights, q["destination_id"])
+    problems = destination_problems(_dest_of(q), rights, q["destination_id"]) + await petal_problems(rights, q["platform"])
     if q["approval_hash"] != approval_hash(q) or not instagram.matches(tok, q["platform"]) or str(tok["user_id"]) != str(q["account"]) or problems:
         await _reopen(q["id"], "Not posted: " + ("; ".join(problems) or f"the {name} account changed since it was approved"))
         return
@@ -516,7 +541,7 @@ async def upload_one(snapshot: dict, yt_factory: Callable) -> None:
     if not p["approval_hash"] or p["approval_hash"] != approval_hash(p):
         await _reopen(p["id"], "Changed since it was approved: approve it again")
         return
-    if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]):
+    if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]) + await petal_problems(rights, p["platform"]):
         await _reopen(p["id"], "Not uploaded: " + "; ".join(problems))
         return
     await library._exec(f"""UPDATE original_publications SET status = 'uploading', upload_state = 'uploading', updated_at = ?
