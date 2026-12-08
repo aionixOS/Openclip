@@ -108,7 +108,7 @@ async def init_schema() -> None:
             if col.split()[0] not in asset_cols:
                 await conn.execute(f"ALTER TABLE original_assets ADD COLUMN {col}")
         pub_cols = {r[1] for r in await (await conn.execute("PRAGMA table_info(original_publications)")).fetchall()}
-        for col in ("rejected_by TEXT", "rejected_at TEXT", "audio TEXT"):  # audio: a Reel's Instagram track, JSON (AudioIn) or NULL
+        for col in ("rejected_by TEXT", "rejected_at TEXT", "audio TEXT", "trial INTEGER NOT NULL DEFAULT 0"):  # audio: a Reel's Instagram track, JSON (AudioIn) or NULL
             if col.split()[0] not in pub_cols:
                 await conn.execute(f"ALTER TABLE original_publications ADD COLUMN {col}")
         await conn.commit()
@@ -249,6 +249,8 @@ def approval_hash(p: dict) -> str:
         fields["items"] = [i["sha256"] for i in items]
     if p["audio"]:
         fields["audio"] = json.loads(p["audio"])
+    if p.get("trial"):
+        fields["trial"] = True
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -294,7 +296,7 @@ def view(p: dict) -> dict:
     out = {k: v for k, v in p.items() if k not in ("manifest", "path", "thumbnail_path", "approval_hash")}
     out.update(pieces=[os.path.splitext(x)[1][1:] for x in [p["path"] or "", *(i["path"] for i in json.loads(p["items"]))]], audio=json.loads(p["audio"]) if p["audio"] else None,
                hashtags=json.loads(p["hashtags"]), tags=json.loads(p["tags"]), allow_original=bool(p["allow_original"]),
-               monetised=bool(p["monetised"]), approved=bool(p["approval_hash"]), has_thumbnail=bool(p["thumbnail_path"]),
+               monetised=bool(p["monetised"]), trial=bool(p["trial"]), approved=bool(p["approval_hash"]), has_thumbnail=bool(p["thumbnail_path"]),
                rights=rights, source=manifest.get("source"), file=manifest.get("file"), hook=manifest["copy"].get("hook"),
                youtube_description=youtube_description(p, rights),
                instagram_caption=instagram_caption(p, rights) if p["platform"] in META else None,
@@ -358,6 +360,7 @@ class CopyIn(BaseModel):
     tags: list[str] = []
     privacy: str = "private"
     publish_at: Optional[str] = None
+    trial: bool = False  # Instagram only: post as a Trial Reel, shown to non-followers first (graduated to followers in the app)
 
 
 _REOPEN = """status = 'awaiting_approval', approval_hash = NULL, approved_by = NULL, approved_at = NULL, upload_state = '',
@@ -378,6 +381,8 @@ async def api_edit(pub_id: str, body: CopyIn):
         raise HTTPException(409, f"Can't edit a publication that is {p['status']}")
     if body.privacy not in PRIVACY:
         raise HTTPException(400, f"privacy must be one of {PRIVACY}")
+    if body.trial and (p["platform"] != "instagram" or p["format"] != "reel"):
+        raise HTTPException(400, "trial: only an Instagram Reel can be posted as a trial")
     hashtags = [h.strip() for h in body.hashtags if h.strip()]
     tags = [t.strip() for t in body.tags if t.strip()]
     if len(hashtags) > 30 or not all(re.fullmatch(r"#[^\s#]{1,100}", h) for h in hashtags):
@@ -388,10 +393,10 @@ async def api_edit(pub_id: str, body: CopyIn):
         raise HTTPException(400, "title 1-100, description up to 5000, caption up to 2200 characters")
     stamp = library.now()
     await library._exec(  # one conditional write: an upload that claimed the row in the meantime wins, and the edit is refused below
-        f"""UPDATE original_publications SET title = ?, description = ?, caption = ?, hashtags = ?, tags = ?, privacy = ?, publish_at = ?,
+        f"""UPDATE original_publications SET title = ?, description = ?, caption = ?, hashtags = ?, tags = ?, privacy = ?, publish_at = ?, trial = ?,
             {_REOPEN}, error = NULL, updated_at = ? WHERE id = ? AND status IN {_IN(EDITABLE)}""",
         (body.title.strip(), body.description, body.caption, json.dumps(hashtags), json.dumps(tags), body.privacy, to_utc(body.publish_at),
-         stamp, pub_id))
+         int(body.trial), stamp, pub_id))
     p = await _pub(pub_id)
     if p["status"] != "awaiting_approval" or p["updated_at"] != stamp:
         raise HTTPException(409, f"Can't edit a publication that is {p['status']}")
@@ -555,7 +560,8 @@ async def post_reel(p: dict, rights: dict) -> None:
         else:
             cid = await asyncio.to_thread(instagram.prepare_media, tok["access_token"], tok["user_id"], p["format"],
                                           [p["path"], *(x["path"] for x in json.loads(p["items"]))], instagram_caption(p, rights),
-                                          tok.get("graph", instagram.GRAPH), json.loads(p["audio"]) if p["audio"] else None)
+                                          tok.get("graph", instagram.GRAPH), json.loads(p["audio"]) if p["audio"] else None,
+                                          bool(p["trial"]))
     except Exception as e:
         await _fail_or_retry(p, e)
         return

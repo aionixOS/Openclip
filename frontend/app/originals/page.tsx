@@ -31,7 +31,7 @@ const toLocal = (iso: string | null) => {
 const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
 
 function copyOf(p: OriginalPublication): CopyInput {
-    return { title: p.title, description: p.description, caption: p.caption, hashtags: p.hashtags, tags: p.tags, privacy: p.privacy, publish_at: p.publish_at };
+    return { title: p.title, description: p.description, caption: p.caption, hashtags: p.hashtags, tags: p.tags, privacy: p.privacy, publish_at: p.publish_at, trial: p.trial };
 }
 
 // hashtags and tags are edited as text (so spaces and commas can be typed) and parsed for saving and the dirty check
@@ -202,6 +202,12 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                             <input type="datetime-local" value={toLocal(f.publish_at)} onChange={(e) => set("publish_at", fromLocal(e.target.value))} className={inputCls} />
                         </Field>
                     </div>
+                    {p.platform === "instagram" && p.format === "reel" && (
+                        <label className="flex items-center gap-2 text-xs text-slate-300">
+                            <input type="checkbox" checked={f.trial} onChange={(e) => set("trial", e.target.checked)} />
+                            Trial Reel: show it to non-followers first; share it to followers from the Instagram app if it does well
+                        </label>
+                    )}
                 </fieldset>
 
                 <details className="text-xs text-slate-400">
@@ -213,7 +219,7 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                     {editable && <button disabled={!dirty || busy} onClick={() => act(() => editOriginal(p.id, toCopy(f)))} className={`${btnGhost} disabled:opacity-40`}>Save changes</button>}
                     {p.status === "awaiting_approval" && (
                         <button disabled={dirty || busy || p.problems.length > 0} onClick={() => act(() => approveOriginal(p.id))} className={`${btnPrimary} disabled:opacity-40`}>
-                            Approve to publish ({p.privacy})
+                            Approve to publish ({p.privacy}{p.trial ? ", trial" : ""})
                         </button>
                     )}
                     {dirty && <span className="text-xs text-amber-300">Save first: an edit needs a fresh approval.</span>}

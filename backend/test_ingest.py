@@ -736,6 +736,24 @@ assert pub_row(A1)["status"] == "published" and media[0]["media_type"] == "REELS
 assert json.loads(media[0]["audio_configuration"]) == {"audio_id": "111", "audio_volume": 70, "video_volume": 40}
 instagram.graph_call = fake_graph
 
+# --- a Trial Reel: chosen at approval on an Instagram Reel, part of the approval, sent to Meta as trial_params; YouTube refuses it
+run(library._exec("UPDATE destinations SET ig_user_id = '1784' WHERE id = ?", (IG,)))  # undo the other-account check above
+VT1, VT1SHA = write("trial.mp4", os.urandom(100_000))
+I3 = post(manifest(path=VT1, sha=VT1SHA, targets=[{"destinationId": IG, "privacy": "public", "publishAt": None}])).json()["publications"][0]["publicationId"]
+assert ig_approve(I3).status_code == 200
+plain = pub_row(I3)["approval_hash"]
+assert ig_edit(I3, trial=True).status_code == 200 and pub_row(I3)["status"] == "awaiting_approval"  # switching it needs a fresh approval
+assert ig_approve(I3).status_code == 200 and pub_row(I3)["approval_hash"] != plain
+assert next(x for x in client.get("/api/originals", headers=cookie).json() if x["id"] == I3)["trial"] is True
+run(originals.run_due(factory))
+reels = [p for m_, path, p in ig_calls if path.endswith("/media") and p.get("media_type") == "REELS"]
+assert pub_row(I3)["status"] == "published" and json.loads(reels[-1]["trial_params"]) == {"graduation_strategy": "MANUAL"}, (pub_row(I3), reels[-1])
+assert "trial_params" not in reels[0]  # an ordinary Reel never sends it
+VT2, VT2SHA = write("yt-trial.mp4", os.urandom(100_000))
+YT2 = post(manifest(path=VT2, sha=VT2SHA, targets=[{"destinationId": MONO, "privacy": "private", "publishAt": None}])).json()["publications"][0]["publicationId"]
+r = client.put(f"/api/originals/{YT2}", json={"title": "t", "privacy": "private", "trial": True}, headers=browser)
+assert r.status_code == 400 and "only an Instagram Reel" in r.text, r.text
+
 # --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
 import inspect  # noqa: E402
 assert "originals.start()" in inspect.getsource(api.on_startup) and "create_task" not in inspect.getsource(originals.init_schema)
