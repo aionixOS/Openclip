@@ -337,6 +337,30 @@ async def api_v1_destinations():
             for d in await library._rows("SELECT id, name, platform, allow_original, monetised FROM destinations ORDER BY name")]
 
 
+@router.get("/api/v1/stats")
+async def api_v1_stats():
+    """How each published original did, for Creative Studio and the trend scouts (mcp): the manifest's hook and formula beside
+    the latest stats of each publication (video_stats keeps one row per video, refreshed on publisher.STATS_EVERY).
+    An allowlist like api_v1_list; a value not known yet is null."""
+    out: dict = {}
+    for r in await library._rows(
+            """SELECT a.content_id, a.format, a.manifest, op.platform, op.url, s.views, s.likes, s.comments, s.shares, s.saves,
+                      s.avg_view_pct, s.fetched_at
+               FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
+               LEFT JOIN video_stats s ON s.platform_video_id = op.platform_video_id AND s.destination_id = op.destination_id
+               WHERE op.status = 'published' ORDER BY a.created_at DESC, op.destination_id"""):
+        if r["content_id"] not in out:
+            m = json.loads(r["manifest"])
+            copy, src = m.get("copy") or {}, m.get("source") or {}
+            out[r["content_id"]] = {"contentId": r["content_id"], "format": r["format"], "title": copy.get("title") or None,
+                                    "hook": copy.get("hook") or None, "hookFormula": copy.get("hookFormula") or None,
+                                    "project": src.get("project") or None, "doc": src.get("doc") or None, "publications": []}
+        out[r["content_id"]]["publications"].append(
+            {"platform": r["platform"], "url": r["url"] or None, "views": r["views"], "likes": r["likes"], "comments": r["comments"],
+             "shares": r["shares"], "saves": r["saves"], "avgViewPct": r["avg_view_pct"], "fetchedAt": r["fetched_at"]})
+    return list(out.values())
+
+
 async def _petal_platform(destination: str) -> str:
     d = await library._rows("SELECT platform FROM destinations WHERE id = ?", (destination,)) if destination else []
     if not d:
