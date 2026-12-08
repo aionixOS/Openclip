@@ -127,7 +127,7 @@ def source_rights_ok(clip: dict, platform: str = "youtube") -> tuple[bool, str]:
     return True, ""
 
 
-COMMERCIAL_RIGHTS = ("campaign", "licensed")  # a paid campaign or a licence; credit-only (cc_by), permission, own and none: not cleared
+COMMERCIAL_RIGHTS = ("campaign", "licensed", "own")  # a paid campaign, a licence or our own content; credit-only (cc_by), permission and none: not cleared
 
 
 def rights_commercial(rights: Optional[str]) -> bool:

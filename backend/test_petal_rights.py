@@ -112,9 +112,9 @@ assert "no such clip" in run(originals.petal_problems(rights("petal:missing"), "
 assert "was rejected" in run(originals.petal_problems(rights("petal:nope"), "instagram"))[0]
 assert run(originals.petal_problems(rights("", "clip:good", "PETAL:x", None), "threads")) == []  # not a petal row: untouched
 
-# --- commercial comes from the recorded rights type: a paid campaign or a licence only
-assert library.rights_commercial("campaign") and library.rights_commercial("licensed")
-assert not any(library.rights_commercial(x) for x in ("cc_by", "permission", "own", "none", None))
+# --- commercial comes from the recorded rights type: a paid campaign, a licence or our own content only
+assert all(library.rights_commercial(x) for x in ("campaign", "licensed", "own"))
+assert not any(library.rights_commercial(x) for x in ("cc_by", "permission", "none", None))
 
 # --- GET /api/v1/petals: what Creative Studio may cut from, for a destination (ui and creative-studio only)
 for cid in ("good", "norights", "nope"):
