@@ -201,6 +201,14 @@ async def refresh_stats() -> None:
         pubs = await library._rows(
             """SELECT platform_video_id, destination_id, clip_id, substr(COALESCE(scheduled_at, updated_at), 1, 10) AS published
                FROM publications WHERE destination_id = ? AND status = 'published' AND platform_video_id IS NOT NULL""", (d["id"],))
+        try:  # originals (originals.py) uploaded here: their own table, keyed by contentId
+            pubs += await library._rows(
+                """SELECT op.platform_video_id, op.destination_id, '' AS clip_id, a.content_id,
+                          substr(COALESCE(op.publish_at, op.updated_at), 1, 10) AS published
+                   FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
+                   WHERE op.destination_id = ? AND op.platform = 'youtube' AND op.status = 'published' AND op.platform_video_id != ''""", (d["id"],))
+        except sqlite3.OperationalError:  # originals tables not created (a test DB without originals.init_schema)
+            pass
         if not pubs:
             continue
         try:
@@ -495,6 +503,10 @@ async def tick() -> None:
     if _stats_at is None or datetime.now() - _stats_at >= STATS_EVERY:
         _stats_at = datetime.now()
         await refresh_stats()
+        try:
+            await instagram.refresh_stats()
+        except Exception:
+            logger.exception("Instagram stats refresh failed")
 
 
 async def _loop() -> None:

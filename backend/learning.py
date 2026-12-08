@@ -56,12 +56,14 @@ async def save_stats(rows: list[dict]) -> None:
     for r in rows:
         await library._exec(
             """INSERT INTO video_stats (platform_video_id, destination_id, clip_id, fetched_at, views, likes, comments, shares, avg_view_pct,
-               avg_view_s, subs_gained) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(platform_video_id) DO UPDATE SET fetched_at=excluded.fetched_at, views=excluded.views, likes=excluded.likes,
-               comments=excluded.comments, shares=COALESCE(excluded.shares, shares), avg_view_pct=COALESCE(excluded.avg_view_pct, avg_view_pct),
-               avg_view_s=COALESCE(excluded.avg_view_s, avg_view_s), subs_gained=COALESCE(excluded.subs_gained, subs_gained)""",
-            (r["platform_video_id"], r["destination_id"], r["clip_id"], library.now(), r.get("views"), r.get("likes"), r.get("comments"),
-             r.get("shares"), r.get("avg_view_pct"), r.get("avg_view_s"), r.get("subs_gained")))
+               avg_view_s, subs_gained, content_id, saves) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(platform_video_id) DO UPDATE SET fetched_at=excluded.fetched_at, views=COALESCE(excluded.views, views),
+               likes=COALESCE(excluded.likes, likes), comments=COALESCE(excluded.comments, comments), shares=COALESCE(excluded.shares, shares),
+               avg_view_pct=COALESCE(excluded.avg_view_pct, avg_view_pct), avg_view_s=COALESCE(excluded.avg_view_s, avg_view_s),
+               subs_gained=COALESCE(excluded.subs_gained, subs_gained), content_id=COALESCE(excluded.content_id, content_id),
+               saves=COALESCE(excluded.saves, saves)""",
+            (r["platform_video_id"], r["destination_id"], r.get("clip_id") or "", library.now(), r.get("views"), r.get("likes"), r.get("comments"),
+             r.get("shares"), r.get("avg_view_pct"), r.get("avg_view_s"), r.get("subs_gained"), r.get("content_id"), r.get("saves")))
 
 
 async def experiments(strategy: str) -> list[dict]:
