@@ -134,7 +134,8 @@ b = petal("good", YT).json()
 assert b["ok"] is False and "doesn't cover YouTube" in b["problem"] and b["platform"] == "youtube", b
 assert petal("nope", IG).json()["problem"] == "the clip was rejected"
 assert petal("missing", IG).status_code == 404
-for dest in ("", "no-such-destination"):
+TH = run(library.api_create_destination(library.DestinationIn(name="Okapi Threads", platform="threads")))["id"]
+for dest in ("", "no-such-destination", TH):
     assert petals(dest).status_code == 400 and petal("good", dest).status_code == 400, dest
 os.rename(os.path.join(tmp, "good.mp4"), os.path.join(tmp, "gone.mp4"))  # cleared, but the file is gone: not listed, not ok
 assert petals(IG).json() == [] and petal("good", IG).json()["problem"] == "the clip's file is missing on disk"

@@ -341,6 +341,8 @@ async def _petal_platform(destination: str) -> str:
     d = await library._rows("SELECT platform FROM destinations WHERE id = ?", (destination,)) if destination else []
     if not d:
         raise HTTPException(400, "destination must be the id of an upload channel")
+    if d[0]["platform"] not in PETAL_PLATFORMS:  # else the list would be a silent [] that reads as "no petals"
+        raise HTTPException(400, f"petals can only go to Instagram or YouTube, not {d[0]['platform']}")
     return d[0]["platform"]
 
 
