@@ -34,6 +34,8 @@ async def main():
     await library.init_schema()
     okapi = await library.api_create_destination(library.DestinationIn(name="Okapi Gamer"))
     chilled = await library.api_create_destination(library.DestinationIn(name="Chilled Clips"))
+    geeks = await library.api_create_destination(library.DestinationIn(name="Golden Geeks"))
+    geeks_ig = await library.api_create_destination(library.DestinationIn(name="goldengeekofficial", platform="instagram"))
     await settings_mod.set_setting("trend_library_dir", TRENDS)
     await settings_mod.set_setting("launch_library_dir", LAUNCHES)
 
@@ -47,6 +49,7 @@ async def main():
                                                  "memes": [{"code": "M1", "url": "https://www.instagram.com/reel/M1/", "format": "fm", "why_it_works": "w"}]})
     write(TRENDS, "okapi-gamer", "trends.json", {"hooks": [{"code": "H2", "url": "u", "formula": "f", "opening": "o"}], "memes": []})
     os.makedirs(os.path.join(TRENDS, "Not_A_Slug"))
+    os.makedirs(os.path.join(TRENDS, "golden"))  # a shorter prefix of golden-geek: the longer folder keeps its upload channels
 
     # both libraries merged: launches, then hooks, then memes; ids are type:key and type:code
     gg = await research.api_channel("golden-geek")
@@ -76,9 +79,11 @@ async def main():
         except library.HTTPException as e:
             assert e.status_code == code, (bad, e.status_code, e.detail)
 
-    # channels: every library folder (either kind), matched to upload channels; unmatched upload channels after, channel null
+    # channels: every library folder (either kind) with the upload channels whose name starts with it, named by the exact match;
+    # unmatched upload channels after, channel null
     assert await research.api_channels() == [
-        {"channel": "golden-geek", "name": "Golden Geek", "destination_ids": [], "launches": True, "trends": True},
+        {"channel": "golden", "name": "Golden", "destination_ids": [], "launches": False, "trends": False},
+        {"channel": "golden-geek", "name": "Golden Geeks", "destination_ids": [geeks["id"], geeks_ig["id"]], "launches": True, "trends": True},
         {"channel": "okapi-gamer", "name": "Okapi Gamer", "destination_ids": [okapi["id"]], "launches": False, "trends": True},
         {"channel": None, "name": "Chilled Clips", "destination_ids": [chilled["id"]], "launches": False, "trends": False}], await research.api_channels()
 

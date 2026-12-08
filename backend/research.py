@@ -89,14 +89,19 @@ def _slugs(root: str) -> set[str]:
 
 @router.get("/api/research")
 async def api_channels():
-    """A channel per library folder, matched to upload channels by name; then each upload channel that matches none (channel
-    null), so its YouTube niche trends still have a tab."""
+    """A channel per library folder, with the upload channels whose name starts with it ('goldengeekofficial' and 'Golden Geeks'
+    both go to golden-geek; the longest folder name wins); then each upload channel that matches none (channel null), so its
+    YouTube niche trends still have a tab."""
     trend_root, launch_root = await _roots()
     dests = await library._rows("SELECT id, name FROM destinations ORDER BY name")
+    slugs = sorted(_slugs(trend_root) | _slugs(launch_root))
+    sq = trends._squash
+    owner = {d["id"]: max((s for s in slugs if sq(d["name"]).startswith(sq(s))), key=len, default=None) for d in dests}
     out = []
-    for slug in sorted(_slugs(trend_root) | _slugs(launch_root)):
-        mine = [d for d in dests if trends._squash(d["name"]) == trends._squash(slug)]
-        out.append({"channel": slug, "name": mine[0]["name"] if mine else slug.replace("-", " ").title(),
+    for slug in slugs:
+        mine = [d for d in dests if owner[d["id"]] == slug]
+        exact = [d for d in mine if sq(d["name"]) == sq(slug)]  # "Golden Geeks" names the tab, not "goldengeekofficial"
+        out.append({"channel": slug, "name": (exact or mine)[0]["name"] if mine else slug.replace("-", " ").title(),
                     "destination_ids": [d["id"] for d in mine],
                     "launches": os.path.isfile(os.path.join(launch_root, slug, "launches.json")),
                     "trends": os.path.isfile(os.path.join(trend_root, slug, "trends.json"))})
