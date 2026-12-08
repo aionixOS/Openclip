@@ -332,7 +332,9 @@ async def init_schema() -> None:
                              "yt_publish_at TEXT",
                              # set only when a person approves the clip; required to upload; cleared by the upload it allowed.
                              # One approval = one upload: a row put back to 'scheduled' any other way never uploads.
-                             "approved_at TEXT"],  # what we last set on YouTube: an ISO publishAt, or 'public'; NULL = not ours/unknown
+                             "approved_at TEXT",
+                             # the clip's file changed (edit pass) after this video went up: approving again replaces the video
+                             "stale_upload INTEGER NOT NULL DEFAULT 0"],  # what we last set on YouTube: an ISO publishAt, or 'public'; NULL = not ours/unknown
             "projects": ["strategy TEXT NOT NULL DEFAULT 'streamer'", "channel_id TEXT", "video_id TEXT", "kind TEXT DEFAULT 'manual'", "run_id TEXT",
                          "error TEXT", "queued_at TEXT", "started_at TEXT", "finished_at TEXT", "source_path TEXT",
                          "attempts INTEGER NOT NULL DEFAULT 0", "source_live_status TEXT",
@@ -871,6 +873,8 @@ async def api_patch_clip(clip_id: str, body: ClipPatch):
     if body.risk_ack is not None:
         await _exec("UPDATE clips SET risk_ack = ?, updated_at = ? WHERE id = ?", (int(body.risk_ack), now(), clip_id))
     if body.review_status == "ready":
+        if _editing(clip_id):
+            raise HTTPException(409, "Can't approve while its edit pass is running")
         clip = await get_library_clip(clip_id)
         if problems := approval_problems(clip):
             raise HTTPException(400, "Can't approve: " + "; ".join(problems))
@@ -925,19 +929,38 @@ async def _place(pb: dict) -> None:
             await _place(h)  # displaced: rescheduled, never dropped; the publisher pushes the new time to YouTube
 
 
+async def mark_uploads_stale(clip_id: str) -> None:
+    """The clip's file was rewritten (edit pass, commentary, repair): a video already up is the old cut, so approving again
+    replaces it (publisher.replace_stale) instead of releasing it. Every in-app writer of a clip's file calls this;
+    a file changed outside the app isn't noticed."""
+    await _exec("""UPDATE publications SET stale_upload = 1 WHERE clip_id = ? AND platform_video_id != '' AND upload_state = 'done'
+                   AND status != 'published'""", (clip_id,))
+
+
+def _editing(clip_id: str) -> bool:
+    import repair  # circular at import time
+    return clip_id in repair._running
+
+
 async def _apply_review(clip_id: str, review_status: str) -> None:
     """
-    Approving schedules every not-yet-uploaded publication into its destination's next slot, live clips first (_place);
-    un-approving takes back slots that haven't been uploaded (no platform video id) yet.
+    Approving schedules every not-yet-uploaded publication into its destination's next slot, live clips first (_place),
+    and gives a video that was un-approved after upload (kept private on YouTube) a slot again: sync_schedules pushes it,
+    or, if the file was edited since (stale_upload), publisher.replace_stale swaps the video for the edited file.
+    Un-approving takes back slots that haven't been uploaded (no platform video id) yet.
     """
     if review_status == "ready":
-        pubs = await _rows(_SLOT_SQL + " WHERE pb.clip_id = ? AND pb.status = 'not_uploaded'", (clip_id,))
+        # an edited clip's old video may still be 'scheduled' if the revoke tick hasn't run yet: it needs replacing too
+        pubs = await _rows(_SLOT_SQL + """ WHERE pb.clip_id = ? AND (pb.status = 'not_uploaded'
+                                         OR (pb.status = 'uploaded' AND pb.upload_state = 'done' AND pb.platform_video_id != '')
+                                         OR (pb.status = 'scheduled' AND pb.stale_upload = 1 AND pb.platform_video_id != ''))""", (clip_id,))
         if not source_rights_ok(await get_library_clip(clip_id))[0]:
             pubs = []  # rights gate: no slot without documented usage rights
         for pb in pubs:
             await _place(pb)
-            await _exec("UPDATE publications SET status = 'scheduled', approved_at = ?, error = NULL, updated_at = ? WHERE id = ?",
-                        (now(), now(), pb["id"]))
+            await _exec("""UPDATE publications SET status = 'scheduled', approved_at = ?, error = NULL, updated_at = ?,
+                           yt_publish_at = CASE WHEN platform_video_id != '' THEN '' ELSE yt_publish_at END WHERE id = ?""",
+                        (now(), now(), pb["id"]))  # '': YouTube holds no publishAt for it now, so sync_schedules pushes the slot
     else:
         await _exec("""UPDATE publications SET status = 'not_uploaded', scheduled_at = NULL, approved_at = NULL, updated_at = ?
                        WHERE clip_id = ? AND status = 'scheduled' AND platform_video_id = ''""", (now(), clip_id))
@@ -983,7 +1006,8 @@ async def api_bulk_status(body: BulkStatus):
     for cid in body.clip_ids:
         if body.review_status == "ready":
             clip = await get_library_clip(cid)
-            if problems := approval_problems(clip) or ([] if (r := source_rights_ok(clip))[0] else [r[1]]):
+            if problems := (["its edit pass is still running"] if _editing(cid) else
+                            approval_problems(clip) or ([] if (r := source_rights_ok(clip))[0] else [r[1]])):
                 skipped[cid] = problems
                 continue
         await _exec("UPDATE clips SET review_status = ?, updated_at = ? WHERE id = ?", (body.review_status, now(), cid))

@@ -10,7 +10,8 @@ Flow for each publication (one clip × one upload channel):
 
 Safety:
 - Only publications whose clip is approved (review_status 'ready') are uploaded.
-- A clip un-approved after upload is made private and taken off schedule on YouTube (revoke).
+- A clip un-approved after upload is made private and taken off schedule on YouTube (revoke). Approved again, it gets a
+  slot again; if its file was edited meanwhile, the old private video is deleted and the edited file uploads (replace_stale).
 - Duplicate guard: every upload carries the tag oc<clip id8>. Before retrying a publication that may
   have reached YouTube (state 'uploading' after a crash, or any retry), the channel's recent uploads
   are searched for that tag and an existing video is adopted instead of uploading again.
@@ -405,7 +406,8 @@ async def sync_schedules() -> None:
                                   JOIN clips c ON c.id = pb.clip_id LEFT JOIN channels ch ON ch.id = c.channel_id
                                   LEFT JOIN projects p ON p.id = c.project_id
                                   WHERE pb.status = 'scheduled' AND pb.platform_video_id != '' AND pb.upload_state = 'done'
-                                    AND pb.yt_publish_at IS NOT NULL AND pb.scheduled_at IS NOT NULL AND c.review_status = 'ready'""")
+                                    AND pb.yt_publish_at IS NOT NULL AND pb.scheduled_at IS NOT NULL AND c.review_status = 'ready'
+                                    AND pb.stale_upload = 0""")  # a stale video is replaced, never released
     for pb in rows:
         want = expected_publish(pb["scheduled_at"], pb["timezone"] or library.LOCAL_TZ)
         if want == pb["yt_publish_at"] or (want == "public" and pb["yt_publish_at"] <= datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")):
@@ -480,11 +482,49 @@ async def revoke_unapproved() -> None:
             logger.error("Could not revoke %s: %s", pb["platform_video_id"], e)
 
 
+async def replace_stale(connected: set) -> None:
+    """
+    A clip approved again after an edit, whose old cut is already on YouTube: delete the old video and clear the row, so
+    _due uploads the edited file into the new slot. Only a private video with no views is deleted (it may have been public
+    for a while before the revoke made it private); any other is left alone, off the schedule, and the row says why.
+    The unedited file stays in <library>/.originals/.
+    """
+    rows = await library._rows("""SELECT pb.* FROM publications pb JOIN clips c ON c.id = pb.clip_id
+                                  WHERE pb.stale_upload = 1 AND pb.status = 'scheduled' AND pb.platform_video_id != ''
+                                    AND pb.approved_at IS NOT NULL AND c.review_status = 'ready'""")
+    for pb in rows:
+        if pb["destination_id"] not in connected:
+            continue
+        old = pb["platform_video_id"]
+        try:
+            yt = await asyncio.to_thread(_service, pb["destination_id"])
+            items = (await asyncio.to_thread(lambda: yt.videos().list(part="status,statistics", id=old).execute())).get("items") or []
+            privacy = items[0]["status"].get("privacyStatus") if items else ""
+            views = int((items[0].get("statistics") or {}).get("viewCount") or 0) if items else 0
+            if items and (privacy != "private" or views):
+                await library._exec("""UPDATE publications SET status = 'uploaded', scheduled_at = NULL, approved_at = NULL, error = ?,
+                                       updated_at = ? WHERE id = ?""",  # terminal: nothing retries it
+                                    (f"the unedited video {old} is {privacy} with {views} views on YouTube, so it wasn't deleted: "
+                                     "replace it by hand in YouTube Studio", library.now(), pb["id"]))
+                continue
+            if items:  # already gone from YouTube: just clear the row
+                await asyncio.to_thread(lambda: yt.videos().delete(id=old).execute())
+        except Exception as e:
+            logger.error("Could not replace %s: %s", old, e)
+            continue
+        await library._exec("""UPDATE publications SET platform_video_id = '', url = '', upload_state = '', upload_progress = 0,
+                               yt_publish_at = NULL, stale_upload = 0, attempts = 0, next_attempt_at = NULL, error = NULL,
+                               notes = ?, updated_at = ? WHERE id = ?""",
+                            (f"Replaced the unedited upload {old} (deleted while private) with the edited version", library.now(), pb["id"]))
+        logger.info("Deleted unedited upload %s of clip %s; the edited file uploads next", old, pb["clip_id"])
+
+
 async def tick() -> None:
     import instagram  # type: ignore  # local: instagram imports this module
     await revoke_unapproved()
     await unapproved_slots()
     connected = {d["id"] for d in await library._rows("SELECT id FROM destinations") if service_factory or os.path.exists(token_path(d["id"]))}
+    await replace_stale(connected)  # before _due: the edited file uploads in the same tick
     for pb in await _due():
         if pb["destination_id"] in connected:
             await upload_one(pb)

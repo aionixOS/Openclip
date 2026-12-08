@@ -114,6 +114,7 @@ async def attach(clip_id: str, text: Optional[str] = None, audio: Optional[str] 
         if not os.path.exists(keep):
             shutil.copy2(clip["abs_path"], keep)
         shutil.move(out, clip["abs_path"])
+        await library.mark_uploads_stale(clip_id)
         await library._exec("UPDATE clips SET edit_notes = ?, updated_at = ? WHERE id = ?",
                             (json.dumps({**(clip.get("edit_notes") or {}), "take": take}), library.now(), clip_id))
         return take
