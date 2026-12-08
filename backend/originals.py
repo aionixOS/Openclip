@@ -30,7 +30,7 @@ from typing import Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore
 from fastapi.responses import FileResponse  # type: ignore
-from pydantic import BaseModel  # type: ignore
+from pydantic import BaseModel, Field  # type: ignore
 
 import database  # type: ignore
 import instagram  # type: ignore
@@ -103,8 +103,12 @@ async def init_schema() -> None:
         for col in ("allow_original INTEGER NOT NULL DEFAULT 0", "monetised INTEGER NOT NULL DEFAULT 1"):
             if col.split()[0] not in existing:
                 await conn.execute(f"ALTER TABLE destinations ADD COLUMN {col}")
+        asset_cols = {r[1] for r in await (await conn.execute("PRAGMA table_info(original_assets)")).fetchall()}
+        for col in ("format TEXT NOT NULL DEFAULT 'reel'", "items TEXT NOT NULL DEFAULT '[]'"):  # items: a carousel's pieces after path
+            if col.split()[0] not in asset_cols:
+                await conn.execute(f"ALTER TABLE original_assets ADD COLUMN {col}")
         pub_cols = {r[1] for r in await (await conn.execute("PRAGMA table_info(original_publications)")).fetchall()}
-        for col in ("rejected_by TEXT", "rejected_at TEXT"):
+        for col in ("rejected_by TEXT", "rejected_at TEXT", "audio TEXT"):  # audio: a Reel's Instagram track, JSON (AudioIn) or NULL
             if col.split()[0] not in pub_cols:
                 await conn.execute(f"ALTER TABLE original_publications ADD COLUMN {col}")
         await conn.commit()
@@ -204,11 +208,20 @@ def instagram_caption(p: dict, rights: dict) -> str:
     return "\n\n".join(x for x in (text, tags, "\n".join(rights.get("attribution") or [])) if x)
 
 
+def format_problems(p: dict) -> list[str]:
+    """What stops a post, Story or carousel from being approved, beyond what ingest already checked (file types, piece count).
+    p has format ('reel' | 'post' | 'story' | 'carousel'), caption, title, description, hashtags (JSON text), audio (JSON text or None)."""
+    # A Story's caption and hashtags are allowed: they are simply not sent (the card says so). A post or carousel always has
+    # copy to post, since the caption falls back to the title, which ingest and edits require.
+    return ["only a Reel can carry music: remove the track"] if p["audio"] and p["format"] != "reel" else []
+
+
 def copy_problems(p: dict, rights: dict) -> list[str]:
     """The platform's limits on what will actually be sent."""
     if limit := META.get(p["platform"]):
         name = library.PLATFORM_NAMES[p["platform"]]
         out = [] if p["privacy"] == "public" else [f"{name} has no private or unlisted posts: set privacy to public (it posts publicly when due)"]
+        out += format_problems(p)
         if len(cap := instagram_caption(p, rights)) > limit:
             out.append(f"caption with hashtags and attribution is {len(cap)} characters ({name} allows {limit})")
         return out
@@ -229,6 +242,13 @@ def approval_hash(p: dict) -> str:
     fields = {"contentId": p["content_id"], "destinationId": p["destination_id"], "platform": p["platform"], "account": p["account"],
               "title": p["title"], "description": p["description"], "caption": p["caption"], "hashtags": json.loads(p["hashtags"]),
               "tags": json.loads(p["tags"]), "thumbnailSha256": p["thumbnail_sha256"], "privacy": p["privacy"], "publishAt": p["publish_at"]}
+    # added only when set, so a Reel approved before these existed keeps its hash: what is posted, which pieces, which track
+    if p["format"] != "reel":
+        fields["format"] = p["format"]
+    if items := json.loads(p["items"]):
+        fields["items"] = [i["sha256"] for i in items]
+    if p["audio"]:
+        fields["audio"] = json.loads(p["audio"])
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -253,7 +273,7 @@ def original_body(p: dict, rights: dict) -> dict:
 # Reads
 # ---------------------------------------------------------------------------
 
-_SELECT = """SELECT op.*, a.content_id, a.path, a.thumbnail_path, a.thumbnail_sha256, a.manifest, a.status AS asset_status,
+_SELECT = """SELECT op.*, a.content_id, a.path, a.thumbnail_path, a.thumbnail_sha256, a.manifest, a.status AS asset_status, a.format, a.items,
                     d.name AS destination_name, CASE WHEN d.platform IN ('instagram', 'threads') THEN d.ig_user_id ELSE d.yt_channel_id END AS account,
                     d.yt_channel_title, d.ig_username, d.allow_original, d.monetised
              FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
@@ -272,7 +292,8 @@ def view(p: dict) -> dict:
     manifest = json.loads(p["manifest"])
     rights = manifest["rights"]
     out = {k: v for k, v in p.items() if k not in ("manifest", "path", "thumbnail_path", "approval_hash")}
-    out.update(hashtags=json.loads(p["hashtags"]), tags=json.loads(p["tags"]), allow_original=bool(p["allow_original"]),
+    out.update(pieces=[os.path.splitext(x)[1][1:] for x in [p["path"] or "", *(i["path"] for i in json.loads(p["items"]))]], audio=json.loads(p["audio"]) if p["audio"] else None,
+               hashtags=json.loads(p["hashtags"]), tags=json.loads(p["tags"]), allow_original=bool(p["allow_original"]),
                monetised=bool(p["monetised"]), approved=bool(p["approval_hash"]), has_thumbnail=bool(p["thumbnail_path"]),
                rights=rights, source=manifest.get("source"), file=manifest.get("file"), hook=manifest["copy"].get("hook"),
                youtube_description=youtube_description(p, rights),
@@ -307,11 +328,14 @@ async def api_v1_destinations():
 
 
 @router.get("/api/originals/{pub_id}/video")
-async def api_video(pub_id: str):
+async def api_video(pub_id: str, i: int = 0):
+    """The file, or with ?i=N a carousel's Nth piece (0 is the file): a video or a JPEG."""
     p = await _pub(pub_id)
-    if not p["path"] or not os.path.exists(p["path"]):
+    paths = [p["path"], *(x["path"] for x in json.loads(p["items"]))]
+    path = paths[i] if 0 <= i < len(paths) else None
+    if not path or not os.path.exists(path):
         raise HTTPException(404, "File is missing on disk")
-    return FileResponse(p["path"], media_type="video/mp4")
+    return FileResponse(path, media_type="image/jpeg" if path.endswith(".jpg") else "video/mp4")
 
 
 @router.get("/api/originals/{pub_id}/thumb")
@@ -371,6 +395,30 @@ async def api_edit(pub_id: str, body: CopyIn):
     p = await _pub(pub_id)
     if p["status"] != "awaiting_approval" or p["updated_at"] != stamp:
         raise HTTPException(409, f"Can't edit a publication that is {p['status']}")
+    return view(p)
+
+
+class AudioIn(BaseModel):
+    """A track from Instagram's music library (instagram.audio_search). Title and artist are what the person picked, shown on approval."""
+    audio_id: str = Field(pattern=r"^\d{1,30}$")
+    title: str = Field(max_length=300)
+    artist: str = Field("", max_length=300)
+    audio_volume: int = Field(80, ge=1, le=100)
+    video_volume: int = Field(50, ge=1, le=100)
+
+
+@router.put("/api/originals/{pub_id}/audio")
+async def api_set_audio(pub_id: str, body: Optional[AudioIn] = None):
+    """A person sets (or, with no body, removes) the Instagram track a Reel posts with. Like any edit, it needs a new approval."""
+    p = await _pub(pub_id)
+    if p["platform"] != "instagram" or p["format"] != "reel":
+        raise HTTPException(400, "Only an Instagram Reel can carry a track from Instagram's music library")
+    stamp = library.now()
+    await library._exec(f"UPDATE original_publications SET audio = ?, {_REOPEN}, error = NULL, updated_at = ? WHERE id = ? AND status IN {_IN(EDITABLE)}",
+                        (json.dumps(body.model_dump()) if body else None, stamp, pub_id))
+    p = await _pub(pub_id)
+    if p["updated_at"] != stamp:
+        raise HTTPException(409, f"Can't change the track of a publication that is {p['status']}")
     return view(p)
 
 
@@ -502,7 +550,12 @@ async def post_reel(p: dict, rights: dict) -> None:
         tok = instagram._load_token(p["destination_id"])
         if not instagram.matches(tok, p["platform"]):
             raise instagram.IGError("reconnect", f"No {name} token for this destination: paste one on the Channels page")
-        cid = await asyncio.to_thread(instagram.prepare, tok["access_token"], tok["user_id"], p["path"], instagram_caption(p, rights), tok.get("graph", instagram.GRAPH))
+        if p["platform"] == "threads":
+            cid = await asyncio.to_thread(instagram.prepare, tok["access_token"], tok["user_id"], p["path"], instagram_caption(p, rights), tok.get("graph", instagram.GRAPH))
+        else:
+            cid = await asyncio.to_thread(instagram.prepare_media, tok["access_token"], tok["user_id"], p["format"],
+                                          [p["path"], *(x["path"] for x in json.loads(p["items"]))], instagram_caption(p, rights),
+                                          tok.get("graph", instagram.GRAPH), json.loads(p["audio"]) if p["audio"] else None)
     except Exception as e:
         await _fail_or_retry(p, e)
         return

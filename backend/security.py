@@ -244,6 +244,9 @@ POLICY: dict[tuple[str, str], frozenset] = {
     # instagram: a person pastes or removes an account's token; no agent can
     ("POST", "/api/instagram/{dest_id}/token"): UI,
     ("DELETE", "/api/instagram/{dest_id}/token"): UI,
+    # instagram music: a person browses trending or searched tracks (trending ones are saved) and the library they make
+    ("GET", "/api/instagram/{dest_id}/audio"): UI,
+    ("GET", "/api/instagram/audio/library"): UI,
     # trends: read, set keywords, refresh (spends quota) and queue a tracked creator's video: people only
     ("GET", "/api/trends"): UI,
     ("PUT", "/api/trends/{dest_id}/keywords"): UI,
@@ -267,6 +270,7 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/api/originals/{pub_id}/video"): UI,
     ("GET", "/api/originals/{pub_id}/thumb"): UI,
     ("PUT", "/api/originals/{pub_id}/thumb"): UI,
+    ("PUT", "/api/originals/{pub_id}/audio"): UI,
     ("PUT", "/api/destinations/{dest_id}/originals"): UI,
     # API docs exist only with OPENCLIP_DOCS=1
     ("GET", "/docs"): UI,

@@ -249,17 +249,50 @@ def prepare(token: str, user_id: str, path: str, text: str, base: str = GRAPH) -
             cid = _call("POST", f"{user_id}/threads", token, base, media_type="VIDEO", video_url=url, text=text)["id"]
         else:
             cid = _call("POST", f"{user_id}/media", token, base, media_type="REELS", video_url=url, caption=text, share_to_feed="true")["id"]
-        deadline = time.time() + PROCESS_LIMIT
-        while True:
-            st = _call("GET", cid, token, base, fields="status,error_message" if th else "status_code,status")
-            code = st.get("status" if th else "status_code")
-            if code == "FINISHED":
-                return cid
-            if code in ("ERROR", "EXPIRED"):  # Threads puts the reason in error_message, Instagram in status
-                raise IGError("fatal", f"{name_of(base)} couldn't process the video: {st.get('error_message') or st.get('status') or code}")
-            if time.time() > deadline:
-                raise IGError("retry", f"{name_of(base)} took over 15 minutes to process the video")
-            time.sleep(POLL)
+        return _wait(token, cid, base)
+
+
+def _wait(token: str, cid: str, base: str = GRAPH) -> str:
+    """Poll a container until Meta has processed it (it fetches the file meanwhile, so the caller keeps the tunnel open)."""
+    th = base == THREADS
+    deadline = time.time() + PROCESS_LIMIT
+    while True:
+        st = _call("GET", cid, token, base, fields="status,error_message" if th else "status_code,status")
+        code = st.get("status" if th else "status_code")
+        if code == "FINISHED":
+            return cid
+        if code in ("ERROR", "EXPIRED"):  # Threads puts the reason in error_message, Instagram in status
+            raise IGError("fatal", f"{name_of(base)} couldn't process the media: {st.get('error_message') or st.get('status') or code}")
+        if time.time() > deadline:
+            raise IGError("retry", f"{name_of(base)} took over 15 minutes to process the media")
+        time.sleep(POLL)
+
+
+def _media(path: str, url: str) -> dict:
+    """The container field for one served file: a JPEG is an image_url, anything else a video."""
+    return {"image_url": url} if path.endswith(".jpg") else {"video_url": url}
+
+
+def prepare_media(token: str, user_id: str, fmt: str, paths: list[str], text: str, base: str = GRAPH, audio: Optional[dict] = None) -> str:
+    """An Instagram container for an original of any format, processed and ready for publish(). Nothing is public yet.
+    reel: as prepare(), plus audio_configuration when a track was picked (Meta refuses the Reel if the track is gone: it never
+    posts without it). post: one JPEG with the caption. story: one JPEG or video, no caption (Stories have none).
+    carousel: each piece is its own container, fetched while its own tunnel is up, then a parent with the caption."""
+    if fmt == "reel" and not audio:
+        return prepare(token, user_id, paths[0], text, base)
+    if fmt == "carousel":
+        kids = []
+        for path in paths:
+            with serve(path) as url:
+                extra = {} if path.endswith(".jpg") else {"media_type": "VIDEO"}
+                kids.append(_wait(token, _call("POST", f"{user_id}/media", token, base, is_carousel_item="true", **extra, **_media(path, url))["id"], base))
+        return _wait(token, _call("POST", f"{user_id}/media", token, base, media_type="CAROUSEL", children=",".join(kids), caption=text)["id"], base)
+    params = {"reel": {"media_type": "REELS", "caption": text, "share_to_feed": "true"},
+              "post": {"caption": text}, "story": {"media_type": "STORIES"}}[fmt]
+    if fmt == "reel":
+        params["audio_configuration"] = json.dumps({k: audio[k] for k in ("audio_id", "audio_volume", "video_volume")}, separators=(",", ":"))
+    with serve(paths[0]) as url:
+        return _wait(token, _call("POST", f"{user_id}/media", token, base, **params, **_media(paths[0], url))["id"], base)
 
 
 def publish(token: str, user_id: str, cid: str, base: str = GRAPH) -> tuple[str, str]:
@@ -326,6 +359,48 @@ async def upload_one(pb: dict) -> None:
         (mid, link, library.now()[:10], library.now(), pb["id"]))
     logger.info("Posted clip %s to %s as %s media %s", clip["id"], pb["destination_name"], name, mid)
     publisher.go_live_alert(clip, mid, datetime.now(), url=link or f"{platform} media {mid}", platform=platform)
+
+
+def audio_search(token: str, user_id: str, base: str, query: str = "") -> list[dict]:
+    """Instagram's music cleared for apps (the Audio API: Facebook/Unified login tokens on graph.facebook.com only).
+    No query = what's trending for this account. Only ids and names are kept: tracks are attached by id, never downloaded."""
+    if base != FB_GRAPH:
+        raise IGError("reconnect", "Instagram's music library needs a Unified login (graph.facebook.com) token for this account")
+    r = _call("GET", "ig_audio", token, base, user_id=user_id, audio_type="music", **({"search_query": query} if query else {}))
+    return [{"audio_id": str(a["audio_id"]), "title": a.get("title") or "", "artist": a.get("display_artist") or "",
+             "duration_ms": a.get("duration_in_ms"), "link": a.get("on_platform_audio_preview_link") or ""} for a in r.get("audio") or []]
+
+
+@router.get("/api/instagram/{dest_id}/audio")
+async def api_audio(dest_id: str, q: str = ""):
+    """Trending (no q) or matching tracks for this Instagram account; trending ones are kept in ig_audio, the music library."""
+    tok = _load_token(dest_id)
+    if not tok or not matches(tok, "instagram"):
+        raise HTTPException(404, "No connected Instagram destination with that id")
+    try:
+        tracks = await asyncio.to_thread(audio_search, tok["access_token"], tok["user_id"], tok.get("graph", GRAPH), q.strip()[:100])
+    except IGError as e:
+        raise HTTPException(502, str(e))
+    if not q.strip():
+        stamp = library.now()
+        for rank, a in enumerate(tracks, 1):
+            await library._exec("""INSERT INTO ig_audio (audio_id, title, artist, duration_ms, link, destination_id, trending_rank, first_seen, last_seen)
+                                   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(audio_id) DO UPDATE SET trending_rank = excluded.trending_rank,
+                                   destination_id = excluded.destination_id, last_seen = excluded.last_seen""",
+                                (a["audio_id"], a["title"], a["artist"], a["duration_ms"], a["link"], dest_id, rank, stamp, stamp))
+    return tracks
+
+
+@router.get("/api/instagram/audio/library")
+async def api_audio_library():
+    """Every trending track seen so far, the most recent trend first."""
+    return await library._rows("SELECT * FROM ig_audio ORDER BY last_seen DESC, trending_rank")
+
+
+async def init_schema() -> None:
+    await library._exec("""CREATE TABLE IF NOT EXISTS ig_audio (audio_id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
+                           duration_ms INTEGER, link TEXT NOT NULL, destination_id TEXT, trending_rank INTEGER,
+                           first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)""")
 
 
 async def refresh_tokens() -> None:

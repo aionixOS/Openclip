@@ -24,6 +24,12 @@ export interface Rights {
     syntheticMedia: boolean;
 }
 
+export type Format = "reel" | "post" | "story" | "carousel";
+
+// a track from Instagram's music library (backend instagram.audio_search); volumes 1-100
+export interface Track { audio_id: string; title: string; artist: string; duration_ms?: number | null; link?: string }
+export interface ChosenTrack { audio_id: string; title: string; artist: string; audio_volume: number; video_volume: number }
+
 export interface OriginalPublication {
     id: string;
     content_id: string;
@@ -49,6 +55,9 @@ export interface OriginalPublication {
     error: string | null;
     attempts: number;
     has_thumbnail: boolean;
+    format: Format;
+    pieces: string[]; // file extension of each piece in order: one for all but a carousel
+    audio: ChosenTrack | null;
     hook: string | null;
     rights: Rights;
     file: { durationS: number; width: number; height: number; bytes: number };
@@ -66,7 +75,10 @@ export const editOriginal = (id: string, body: CopyInput) =>
 export const approveOriginal = (id: string) => req<OriginalPublication>(`/api/originals/${id}/approve`, { method: "POST" });
 export const rejectOriginal = (id: string, reason: string) =>
     req<OriginalPublication>(`/api/originals/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
-export const originalVideoUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/video`;
+export const originalVideoUrl = (id: string, i = 0) => `${getApiBaseUrl()}/api/originals/${id}/video${i ? `?i=${i}` : ""}`;
+export const setOriginalAudio = (id: string, track: ChosenTrack | null) =>
+    req<OriginalPublication>(`/api/originals/${id}/audio`, { method: "PUT", ...(track ? { body: JSON.stringify(track) } : {}) });
+export const searchAudio = (destId: string, q = "") => req<Track[]>(`/api/instagram/${destId}/audio${q ? `?q=${encodeURIComponent(q)}` : ""}`);
 export const originalThumbUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/thumb`;
 export const replaceOriginalThumb = (id: string, file: File) =>
     req<OriginalPublication>(`/api/originals/${id}/thumb`, { method: "PUT", body: file, headers: { "Content-Type": file.type } });
