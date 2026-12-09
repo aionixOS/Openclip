@@ -273,6 +273,7 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/api/v1/originals"): UI_MCP_CS,  # mcp_server.py: allowlisted fields only
     ("GET", "/api/v1/destinations"): UI_MCP_CS,
     ("GET", "/api/v1/stats"): UI_MCP_CS,  # how each published original did, by contentId and hook formula
+    ("GET", "/api/v1/music"): UI_MCP_CS,  # Instagram tracks last seen trending for a destination, read from ig_audio only
     ("GET", "/api/v1/petals"): UI_CS,  # petals Creative Studio may cut from, and one petal's live check, path and sha256
     ("GET", "/api/v1/petals/{clip_id}"): UI_CS,
     ("GET", "/api/originals"): UI,

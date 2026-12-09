@@ -457,6 +457,19 @@ async def api_audio_library():
     return await library._rows("SELECT * FROM ig_audio ORDER BY last_seen DESC, trending_rank")
 
 
+@router.get("/api/v1/music")
+async def api_v1_music(destination: str = ""):
+    """Instagram's licensed tracks last seen trending for this destination, for agents (mcp) and Creative Studio:
+    an allowlist read of ig_audio. Reads the table only: no Graph call, no token, no preview link.
+    ponytail: destination_id is last-writer-wins, so a track trending on two accounts lists under one; key on (audio_id, destination_id) if that matters."""
+    d = await library._rows("SELECT platform FROM destinations WHERE id = ?", (destination,)) if destination else []
+    if not d or d[0]["platform"] != "instagram":
+        raise HTTPException(400, "destination must be the id of an Instagram upload channel")
+    return [{"audio_id": r["audio_id"], "title": r["title"], "artist": r["artist"], "duration_ms": r["duration_ms"],
+             "trending_rank": r["trending_rank"], "last_seen": r["last_seen"]}
+            for r in await library._rows("SELECT * FROM ig_audio WHERE destination_id = ? ORDER BY last_seen DESC, trending_rank", (destination,))]
+
+
 async def init_schema() -> None:
     await library._exec("""CREATE TABLE IF NOT EXISTS ig_audio (audio_id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
                            duration_ms INTEGER, link TEXT NOT NULL, destination_id TEXT, trending_rank INTEGER,
