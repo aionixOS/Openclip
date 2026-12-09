@@ -79,7 +79,12 @@ export const rejectOriginal = (id: string, reason: string) =>
 export const originalVideoUrl = (id: string, i = 0) => `${getApiBaseUrl()}/api/originals/${id}/video${i ? `?i=${i}` : ""}`;
 export const setOriginalAudio = (id: string, track: ChosenTrack | null) =>
     req<OriginalPublication>(`/api/originals/${id}/audio`, { method: "PUT", ...(track ? { body: JSON.stringify(track) } : {}) });
+// Meta leaves on_platform_audio_preview_link out for most tracks, but every audio_id has this page (checked 2026-12-09)
+export const listenUrl = (t: { audio_id: string; link?: string | null }) => t.link || `https://www.instagram.com/reels/audio/${t.audio_id}/`;
 export const searchAudio = (destId: string, q = "") => req<Track[]>(`/api/instagram/${destId}/audio${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+// the tracks Content Garden saved when someone browsed or searched for this account; ponytail: filters the whole library client-side, add ?destination= when it grows
+export const savedAudio = (destId: string) =>
+    req<(Track & { destination_id: string })[]>("/api/instagram/audio/library").then((all) => all.filter((t) => t.destination_id === destId));
 export const originalThumbUrl = (id: string) => `${getApiBaseUrl()}/api/originals/${id}/thumb`;
 export const replaceOriginalThumb = (id: string, file: File) =>
     req<OriginalPublication>(`/api/originals/${id}/thumb`, { method: "PUT", body: file, headers: { "Content-Type": file.type } });

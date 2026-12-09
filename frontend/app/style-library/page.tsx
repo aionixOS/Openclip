@@ -2,11 +2,12 @@
 
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import { PageHeader, ErrorBanner, btnGhost, card, useReelPreview } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, btnGhost, btnPrimary, card, inputCls, useReelPreview } from "@/components/library/ui";
 import { req } from "@/lib/library";
 import { getApiBaseUrl } from "@/lib/api";
+import { listenUrl } from "@/lib/originals";
 
-// Library: read-only views of the style libraries (backend/style_library.py). The Reel Style Library is read from its folder,
+// Library: views of the style libraries (backend/style_library.py); only Music writes, when a person browses an account. The Reel Style Library is read from its folder,
 // Creative Studio's templates and styles are asked of its MCP server, and the music is Content Garden's own ig_audio table.
 
 type Metrics = { views: string | null; likes: string | null; comments: string | null; source?: string; note?: string };
@@ -28,7 +29,9 @@ type CsLibraries = { available: false; reason: string } | {
     available: true; templates: { items: CsTemplate[]; problems: string[] }; styles: { groups: CsGroup[]; stacks: { id: string; name: string; groups: string[] }[]; kinds: string[]; problems: string[] };
 };
 interface Account { id: string; name: string; ig_username: string | null; connected: boolean; unified_login: boolean }
-interface Track { audio_id: string; title: string; artist: string; duration_ms: number | null; link: string; destination_id: string | null; trending_rank: number | null; last_seen: string }
+// is_ads_eligible is Meta's flag (ads only): true/false, or null when Meta didn't say (SQLite stores it as 1/0)
+interface Track { audio_id: string; title: string; artist: string; duration_ms: number | null; link: string; destination_id: string | null; trending_rank: number | null; last_seen: string; is_ads_eligible: number | null }
+type Found = Pick<Track, "audio_id" | "title" | "artist" | "duration_ms" | "link"> & { is_ads_eligible: boolean | null };
 
 const STATUS = {
     "spec-only": ["Spec only", "STYLE.md written; no demo rendered", "bg-white/5 text-slate-300 ring-white/10"],
@@ -258,41 +261,105 @@ function CreativeStudio() {
     );
 }
 
+const length = (ms: number | null) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.round(ms / 1000) % 60).padStart(2, "0")}` : "");
+const ADS_TIP = "Meta's is_ads_eligible: whether the track can be used in ads. It says nothing about organic posts, and Meta leaves it out for many tracks.";
+const Ads = ({ v }: { v: boolean | number | null }) =>
+    v == null ? <Badge label="unknown" title="Meta didn't say" cls={grey} />
+        : v ? <Badge label="yes" cls="bg-emerald-500/10 text-emerald-200 ring-emerald-400/30" />
+        : <Badge label="no" cls="bg-amber-500/10 text-amber-200 ring-amber-400/30" />;
+const TrackTitle = ({ t }: { t: { audio_id: string; title: string; link: string } }) =>
+    <a href={listenUrl(t)} target="_blank" rel="noreferrer" title="Listen on Instagram" className="text-white hover:underline">{t.title}</a>;
+
+// One account's tracks, fetched from Instagram's Audio API by the backend (which saves every one into ig_audio, under this account).
+function Browse({ acc, onSaved, onClose }: { acc: Account; onSaved: () => void; onClose: () => void }) {
+    const [q, setQ] = useState("");
+    const [shown, setShown] = useState<{ q: string; tracks: Found[] } | null>(null);
+    const [busy, setBusy] = useState(true);  // opening the panel fetches the trending tracks
+    const [err, setErr] = useState("");
+    const ask = useCallback((query: string) => req<Found[]>(`/api/instagram/${acc.id}/audio${query ? `?q=${encodeURIComponent(query)}` : ""}`)
+        .then((tracks) => { setShown({ q: query, tracks }); setErr(""); onSaved(); }, (e) => setErr((e as Error).message))
+        .finally(() => setBusy(false)), [acc.id, onSaved]);
+    const fetchTracks = (query: string) => { setBusy(true); ask(query); };
+    useEffect(() => { ask(""); }, [ask]);
+    return (
+        <section className={`${card} flex flex-col gap-3 p-4`} aria-label={`Browse music for ${acc.name}`}>
+            <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold text-white">Browse music: {acc.name}</h3>
+                <span className="flex-1" />
+                <button onClick={onClose} className={`${btnGhost} !py-1 text-xs`}>Close</button>
+            </div>
+            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); fetchTracks(q.trim()); }}>
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Instagram's music by keyword (song or artist)" maxLength={100} className={inputCls} aria-label="Search Instagram's music" />
+                <button type="submit" disabled={busy || !q.trim()} className={`${btnPrimary} !py-1 text-xs`}>Search</button>
+                <button type="button" disabled={busy} onClick={() => { setQ(""); fetchTracks(""); }} className={`${btnGhost} !py-1 text-xs whitespace-nowrap`}>Trending</button>
+            </form>
+            {err && <ErrorBanner message={err} onRetry={() => fetchTracks(shown?.q ?? "")} />}
+            {busy ? <Loading label="Asking Instagram" /> : shown && (
+                <>
+                    <p className="text-xs text-slate-400">
+                        {shown.q ? `${shown.tracks.length} tracks for “${shown.q}”` : `${shown.tracks.length} trending tracks`}, all saved to the library under {acc.name}.
+                        Instagram returns one page and only music cleared for apps, so the Instagram app may show more.
+                    </p>
+                    {shown.tracks.length ? (
+                        <ul className="grid gap-1 sm:grid-cols-2">{shown.tracks.map((t, i) => (
+                            <li key={t.audio_id} className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-white/[0.03]">
+                                {!shown.q && <span className="w-6 flex-none font-mono text-xs text-slate-500">#{i + 1}</span>}
+                                <span className="min-w-0 flex-1 truncate"><TrackTitle t={t} /> <span className="text-slate-400">· {t.artist}</span></span>
+                                <span className="font-mono text-xs text-slate-500">{length(t.duration_ms)}</span>
+                                <span title={ADS_TIP}><Ads v={t.is_ads_eligible} /></span>
+                            </li>))}</ul>
+                    ) : <p className="text-sm text-slate-400">Instagram returned no tracks.</p>}
+                </>
+            )}
+        </section>
+    );
+}
+
 function Music() {
     const [d, setD] = useState<{ tracks: Track[]; ig: Account[] } | null>(null);
     const [error, setError] = useState("");
+    const [browsing, setBrowsing] = useState<string | null>(null);
     const load = useCallback(() => Promise.all([req<Track[]>("/api/instagram/audio/library"), req<Account[]>("/api/style-library/music-accounts")])
         .then(([tracks, ig]) => { setD({ tracks, ig }); setError(""); }, (e) => setError((e as Error).message)), []);
     useEffect(() => { load(); }, [load]);
     if (error) return <ErrorBanner message={error} onRetry={load} />;
     if (!d) return <Loading label="Loading the music library" />;
-    if (!d.tracks.length) return (
-        <div className="mx-auto flex max-w-xl flex-col gap-3 py-8 text-sm text-slate-400">
-            <p className="text-center font-semibold text-white">No Instagram tracks saved yet</p>
-            <p>This library fills itself: each time a person opens a Reel&apos;s track picker, Instagram&apos;s trending tracks for that account are saved here. Instagram&apos;s music (the Audio API) answers only Facebook / Unified login tokens, so an account has to be connected with one first, on the Channels page.</p>
-            {d.ig.length ? <ul className="flex flex-col gap-1">{d.ig.map((x) => (
-                <li key={x.id} className="flex items-center gap-2"><span className="text-slate-200">{x.name}</span>
-                    {x.unified_login ? <Badge label="Unified login: can read music" cls="bg-emerald-500/10 text-emerald-200 ring-emerald-400/30" />
-                        : x.connected ? <Badge label="Instagram Login token: can't read music" cls="bg-amber-500/10 text-amber-200 ring-amber-400/30" />
-                        : <Badge label={x.ig_username ? `not connected (no saved token for @${x.ig_username})` : "not connected"} cls={grey} />}</li>))}</ul>
-                : <p>No Instagram channel yet.</p>}
-            <p className="text-xs text-slate-500">Our own reels use our own music beds; an Instagram track is attached only by a person, at approval.</p>
-        </div>
-    );
+    const acc = d.ig.find((x) => x.id === browsing);
     const dest = (id: string | null) => d.ig.find((x) => x.id === id)?.name ?? "";
     return (
-        <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-                <thead><tr className="text-xs text-slate-500"><th className="px-2 py-2">Track</th><th className="px-2 py-2">Artist</th><th className="px-2 py-2">Length</th><th className="px-2 py-2">Trending</th><th className="px-2 py-2">Last seen</th></tr></thead>
-                <tbody>{d.tracks.map((t) => (
-                    <tr key={t.audio_id} className="border-t border-white/[0.06]">
-                        <td className="px-2 py-2">{t.link ? <a href={t.link} target="_blank" rel="noreferrer" className="text-white hover:underline">{t.title}</a> : <span className="text-white">{t.title}</span>}</td>
-                        <td className="px-2 py-2 text-slate-300">{t.artist}</td>
-                        <td className="px-2 py-2 font-mono text-xs text-slate-400">{t.duration_ms ? `${Math.floor(t.duration_ms / 60000)}:${String(Math.round(t.duration_ms / 1000) % 60).padStart(2, "0")}` : ""}</td>
-                        <td className="px-2 py-2 text-slate-400">{t.trending_rank ? `#${t.trending_rank}${dest(t.destination_id) ? ` on ${dest(t.destination_id)}` : ""}` : ""}</td>
-                        <td className="px-2 py-2 text-slate-500">{t.last_seen}</td>
-                    </tr>))}</tbody>
-            </table>
+        <div className="flex flex-col gap-6">
+            <section className="flex flex-col gap-3 text-sm text-slate-400">
+                <p>Browse an account&apos;s trending tracks or search Instagram&apos;s music for it. Every track Instagram returns is saved here under that account, and Creative Studio reads them (<code>openclip_music</code>). Instagram&apos;s music (the Audio API) answers only Facebook / Unified login tokens; connect an account with one on the Channels page.</p>
+                {d.ig.length ? <ul className="flex flex-col gap-2">{d.ig.map((x) => (
+                    <li key={x.id} className="flex flex-wrap items-center gap-2"><span className="min-w-40 text-slate-200">{x.name}</span>
+                        {x.unified_login ? <Badge label="Unified login: can read music" cls="bg-emerald-500/10 text-emerald-200 ring-emerald-400/30" />
+                            : x.connected ? <Badge label="Instagram Login token: can't read music" cls="bg-amber-500/10 text-amber-200 ring-amber-400/30" />
+                            : <Badge label={x.ig_username ? `not connected (no saved token for @${x.ig_username})` : "not connected"} cls={grey} />}
+                        <button onClick={() => setBrowsing(x.id)} disabled={!x.unified_login} aria-pressed={browsing === x.id}
+                            title={x.unified_login ? `Fetch ${x.name}'s trending tracks from Instagram` : "Needs a Unified login token (Channels page)"}
+                            className={`${btnGhost} !py-1 text-xs disabled:opacity-40`}>Browse music</button>
+                        <span className="text-xs text-slate-500">{d.tracks.filter((t) => t.destination_id === x.id).length} saved</span></li>))}</ul>
+                    : <p>No Instagram channel yet.</p>}
+                <p className="text-xs text-slate-500">Saving a track attaches it to nothing: our own reels use our own music beds, and an Instagram track is attached only by a person, at approval.</p>
+            </section>
+            {acc && <Browse key={acc.id} acc={acc} onSaved={load} onClose={() => setBrowsing(null)} />}
+            {d.tracks.length ? (
+                <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                        <thead><tr className="text-xs text-slate-500"><th className="px-2 py-2">Track</th><th className="px-2 py-2">Artist</th><th className="px-2 py-2">Length</th><th className="px-2 py-2">Channel</th><th className="px-2 py-2">Trending</th><th className="px-2 py-2" title={ADS_TIP}>Ads eligible</th><th className="px-2 py-2">Last seen</th></tr></thead>
+                        <tbody>{d.tracks.map((t) => (
+                            <tr key={`${t.audio_id}:${t.destination_id}`} className="border-t border-white/[0.06]">
+                                <td className="px-2 py-2"><TrackTitle t={t} /></td>
+                                <td className="px-2 py-2 text-slate-300">{t.artist}</td>
+                                <td className="px-2 py-2 font-mono text-xs text-slate-400">{length(t.duration_ms)}</td>
+                                <td className="px-2 py-2 text-slate-300">{dest(t.destination_id)}</td>
+                                <td className="px-2 py-2 text-slate-400">{t.trending_rank ? `#${t.trending_rank}` : <span className="text-slate-500" title="Found by a search, or no longer trending">search</span>}</td>
+                                <td className="px-2 py-2"><Ads v={t.is_ads_eligible} /></td>
+                                <td className="px-2 py-2 text-slate-500">{t.last_seen}</td>
+                            </tr>))}</tbody>
+                    </table>
+                </div>
+            ) : <p className="py-4 text-center text-sm text-slate-400">No Instagram tracks saved yet. Browse an account above to fetch its trending tracks.</p>}
         </div>
     );
 }
@@ -311,7 +378,7 @@ export default function StyleLibraryPage() {
     };
     return (
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-            <PageHeader title="Library" subtitle="The styles, templates and music videos are made from. Read-only here: reel styles come from the shared Reel Style Library, templates and styles from Creative Studio, and music from Instagram." />
+            <PageHeader title="Library" subtitle="The styles, templates and music videos are made from. Reel styles come from the shared Reel Style Library and templates and styles from Creative Studio, read-only here; music is fetched from Instagram when you browse an account." />
             <div className={`${card} flex flex-col gap-4 p-5`}>
                 <div role="tablist" aria-label="Library" className="flex flex-wrap gap-2" onKeyDown={keys}>
                     {TABS.map(([t, label]) => (

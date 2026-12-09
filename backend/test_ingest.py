@@ -699,24 +699,55 @@ p = run(originals._pub(C1))
 assert originals.approval_hash({**p, "items": json.dumps(json.loads(p["items"])[::-1])}) != originals.approval_hash(p)  # the pieces' order is approved
 
 # --- Instagram music: tracks come from the Audio API (Unified login only), are attached by id, and are part of the approval
+TREND = ["111"]  # what Meta says is trending; a search finds 222 and 111 and, as Meta did live, says nothing about ads
+
+
 def fake_audio(method, path, token, params):
     if path == "ig_audio":
-        assert params["audio_type"] == "music" and params["user_id"] == "1785"
-        return {"audio": [{"audio_id": "111", "title": "Song A", "display_artist": "Artist A", "duration_in_ms": 90000,
-                           "on_platform_audio_preview_link": "https://www.instagram.com/reels/audio/111/"}][: 0 if params.get("search_query") == "none" else 1]}
+        assert params["audio_type"] == "music" and params["user_id"] in ("1785", "1786")
+        q = params.get("search_query")
+        song = lambda i: {"audio_id": i, "title": f"Song {i}", "display_artist": "Artist A", "duration_in_ms": 90000,
+                          "on_platform_audio_preview_link": f"https://www.instagram.com/reels/audio/{i}/"}
+        if q:
+            return {"audio": [] if q == "none" else [song("222"), song("111")]}
+        return {"audio": [{**song(i), "is_ads_eligible": False} for i in TREND], "paging": {"cursors": {"after": "c"}}}
     return fake_graph(method, path, token, params)
 
 
 instagram.graph_call = fake_audio
+# the first ig_audio keyed a track once (last account wins): its rows move to the per-account table, a row with no account is dropped
+run(library._exec("DROP TABLE IF EXISTS ig_audio"))
+run(library._exec("""CREATE TABLE ig_audio (audio_id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, duration_ms INTEGER,
+                     link TEXT NOT NULL, destination_id TEXT, trending_rank INTEGER, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)"""))
+run(library._exec("INSERT INTO ig_audio VALUES ('old','T','A',1,'l','d1',1,'x','x'), ('orphan','T','A',1,'l',NULL,NULL,'x','x')"))
 run(instagram.init_schema())
+run(instagram.init_schema())  # and again: nothing left to move
+assert [(r["audio_id"], r["destination_id"], r["is_ads_eligible"]) for r in run(library._rows("SELECT * FROM ig_audio"))] == [("old", "d1", None)]
+assert not run(library._rows("SELECT name FROM sqlite_master WHERE name = 'ig_audio_v1'"))
+run(library._exec("DELETE FROM ig_audio"))
 FB = run(library.api_create_destination(library.DestinationIn(name="GG Unified", platform="instagram")))["id"]
 assert client.put(f"/api/destinations/{FB}/originals", json={"allow_original": True, "monetised": False}, headers=browser).status_code == 200
 instagram._save_token(FB, {"access_token": "TKN", "user_id": "1785", "graph": instagram.FB_GRAPH, "refreshed_at": datetime.now().isoformat()})
 run(library._exec("UPDATE destinations SET ig_user_id = '1785' WHERE id = ?", (FB,)))
 r = client.get(f"/api/instagram/{FB}/audio", headers=cookie)
 assert r.status_code == 200 and r.json()[0]["audio_id"] == "111", r.text
-assert [x["title"] for x in client.get("/api/instagram/audio/library", headers=cookie).json()] == ["Song A"]  # trending is kept
+music_lib = lambda: client.get("/api/instagram/audio/library", headers=cookie).json()
+assert [x["title"] for x in music_lib()] == ["Song 111"]  # trending is kept
 assert client.get(f"/api/instagram/{FB}/audio?q=none", headers=cookie).json() == []
+assert [t["audio_id"] for t in client.get(f"/api/instagram/{FB}/audio?q=lofi", headers=cookie).json()] == ["222", "111"]
+row = {t["audio_id"]: t for t in music_lib()}
+assert row["222"]["trending_rank"] is None and row["222"]["is_ads_eligible"] is None, row  # a search hit is kept too, Meta's silence stays unknown
+assert row["111"]["trending_rank"] == 1 and row["111"]["is_ads_eligible"] == 0, row  # a search keeps the rank and the known flag
+FB2 = run(library.api_create_destination(library.DestinationIn(name="Okapi Unified", platform="instagram")))["id"]
+instagram._save_token(FB2, {"access_token": "TKN2", "user_id": "1786", "graph": instagram.FB_GRAPH, "refreshed_at": datetime.now().isoformat()})
+assert client.get(f"/api/instagram/{FB2}/audio", headers=cookie).status_code == 200
+assert sorted((t["audio_id"], t["destination_id"]) for t in music_lib()) == sorted([("111", FB), ("222", FB), ("111", FB2)])  # one row per account
+TREND[:] = ["222"]
+client.get(f"/api/instagram/{FB}/audio", headers=cookie)  # a new trend re-ranks this account only
+assert [(t["audio_id"], t["trending_rank"], t["is_ads_eligible"]) for t in client.get("/api/v1/music", params={"destination": FB}, headers=cookie).json()] == \
+    [("222", 1, False), ("111", None, False)]
+assert [t["trending_rank"] for t in client.get("/api/v1/music", params={"destination": FB2}, headers=cookie).json()] == [1]
+run(library._exec("DELETE FROM destinations WHERE id = ?", (FB2,)))
 assert client.get(f"/api/instagram/{IG}/audio", headers=cookie).status_code == 502  # an Instagram Login token can't reach the library
 V10, V10SHA = write("reel3.mp4", os.urandom(60_000))
 A1 = post(manifest(path=V10, sha=V10SHA, targets=[{"destinationId": FB, "privacy": "public", "publishAt": None}])).json()["publications"][0]["publicationId"]

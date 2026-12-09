@@ -423,17 +423,21 @@ async def upload_one(pb: dict) -> None:
 
 def audio_search(token: str, user_id: str, base: str, query: str = "") -> list[dict]:
     """Instagram's music cleared for apps (the Audio API: Facebook/Unified login tokens on graph.facebook.com only).
-    No query = what's trending for this account. Only ids and names are kept: tracks are attached by id, never downloaded."""
+    No query = what's trending for this account. Only ids, names and Meta's is_ads_eligible are kept (None = Meta didn't say,
+    which on 2026-12-09 was every search hit and half the trending ones): tracks are attached by id, never downloaded.
+    ponytail: one page (Meta returned 25); trending carries an undocumented paging.cursors.after, unused until Meta documents it."""
     if base != FB_GRAPH:
         raise IGError("reconnect", "Instagram's music library needs a Unified login (graph.facebook.com) token for this account")
     r = _call("GET", "ig_audio", token, base, user_id=user_id, audio_type="music", **({"search_query": query} if query else {}))
     return [{"audio_id": str(a["audio_id"]), "title": a.get("title") or "", "artist": a.get("display_artist") or "",
-             "duration_ms": a.get("duration_in_ms"), "link": a.get("on_platform_audio_preview_link") or ""} for a in r.get("audio") or []]
+             "duration_ms": a.get("duration_in_ms"), "link": a.get("on_platform_audio_preview_link") or "",
+             "is_ads_eligible": a.get("is_ads_eligible")} for a in r.get("audio") or []]
 
 
 @router.get("/api/instagram/{dest_id}/audio")
 async def api_audio(dest_id: str, q: str = ""):
-    """Trending (no q) or matching tracks for this Instagram account; trending ones are kept in ig_audio, the music library."""
+    """Trending (no q) or matching tracks for this Instagram account, all kept in ig_audio (the music library) under this account.
+    A trending fetch re-ranks this account's tracks; a search keeps their ranks, and neither erases a known is_ads_eligible."""
     tok = _load_token(dest_id)
     if not tok or not matches(tok, "instagram"):
         raise HTTPException(404, "No connected Instagram destination with that id")
@@ -441,39 +445,52 @@ async def api_audio(dest_id: str, q: str = ""):
         tracks = await asyncio.to_thread(audio_search, tok["access_token"], tok["user_id"], tok.get("graph", GRAPH), q.strip()[:100])
     except IGError as e:
         raise HTTPException(502, str(e))
-    if not q.strip():
-        stamp = library.now()
-        for rank, a in enumerate(tracks, 1):
-            await library._exec("""INSERT INTO ig_audio (audio_id, title, artist, duration_ms, link, destination_id, trending_rank, first_seen, last_seen)
-                                   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(audio_id) DO UPDATE SET trending_rank = excluded.trending_rank,
-                                   destination_id = excluded.destination_id, last_seen = excluded.last_seen""",
-                                (a["audio_id"], a["title"], a["artist"], a["duration_ms"], a["link"], dest_id, rank, stamp, stamp))
+    trending, stamp = not q.strip(), library.now()
+    if trending:
+        await library._exec("UPDATE ig_audio SET trending_rank = NULL WHERE destination_id = ?", (dest_id,))
+    for rank, a in enumerate(tracks, 1):
+        await library._exec("""INSERT INTO ig_audio (audio_id, destination_id, title, artist, duration_ms, link, is_ads_eligible, trending_rank, first_seen, last_seen)
+                               VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(audio_id, destination_id) DO UPDATE SET title = excluded.title,
+                               artist = excluded.artist, duration_ms = excluded.duration_ms, link = excluded.link,
+                               is_ads_eligible = COALESCE(excluded.is_ads_eligible, ig_audio.is_ads_eligible),
+                               trending_rank = COALESCE(excluded.trending_rank, ig_audio.trending_rank), last_seen = excluded.last_seen""",
+                            (a["audio_id"], dest_id, a["title"], a["artist"], a["duration_ms"], a["link"], a["is_ads_eligible"],
+                             rank if trending else None, stamp, stamp))
     return tracks
 
 
 @router.get("/api/instagram/audio/library")
 async def api_audio_library():
     """Every trending track seen so far, the most recent trend first."""
-    return await library._rows("SELECT * FROM ig_audio ORDER BY last_seen DESC, trending_rank")
+    return await library._rows("SELECT * FROM ig_audio ORDER BY destination_id, trending_rank IS NULL, trending_rank, last_seen DESC")
 
 
 @router.get("/api/v1/music")
 async def api_v1_music(destination: str = ""):
-    """Instagram's licensed tracks last seen trending for this destination, for agents (mcp) and Creative Studio:
-    an allowlist read of ig_audio. Reads the table only: no Graph call, no token, no preview link.
-    ponytail: destination_id is last-writer-wins, so a track trending on two accounts lists under one; key on (audio_id, destination_id) if that matters."""
+    """Instagram's licensed tracks seen for this destination (trending or found by a person's search), for agents (mcp) and
+    Creative Studio: an allowlist read of ig_audio. Reads the table only: no Graph call, no token, no preview link.
+    is_ads_eligible is Meta's flag, ads only: true, false, or null when Meta didn't say."""
     d = await library._rows("SELECT platform FROM destinations WHERE id = ?", (destination,)) if destination else []
     if not d or d[0]["platform"] != "instagram":
         raise HTTPException(400, "destination must be the id of an Instagram upload channel")
     return [{"audio_id": r["audio_id"], "title": r["title"], "artist": r["artist"], "duration_ms": r["duration_ms"],
-             "trending_rank": r["trending_rank"], "last_seen": r["last_seen"]}
-            for r in await library._rows("SELECT * FROM ig_audio WHERE destination_id = ? ORDER BY last_seen DESC, trending_rank", (destination,))]
+             "trending_rank": r["trending_rank"], "last_seen": r["last_seen"],
+             "is_ads_eligible": None if r["is_ads_eligible"] is None else bool(r["is_ads_eligible"])}
+            for r in await library._rows("SELECT * FROM ig_audio WHERE destination_id = ? ORDER BY trending_rank IS NULL, trending_rank, last_seen DESC", (destination,))]
 
 
 async def init_schema() -> None:
-    await library._exec("""CREATE TABLE IF NOT EXISTS ig_audio (audio_id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
-                           duration_ms INTEGER, link TEXT NOT NULL, destination_id TEXT, trending_rank INTEGER,
-                           first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)""")
+    cols = {r["name"] for r in await library._rows("PRAGMA table_info(ig_audio)")}
+    if cols and "is_ads_eligible" not in cols:  # the first shape keyed a track once, whichever account saw it last: move it aside
+        await library._exec("ALTER TABLE ig_audio RENAME TO ig_audio_v1")
+    await library._exec("""CREATE TABLE IF NOT EXISTS ig_audio (audio_id TEXT NOT NULL, destination_id TEXT NOT NULL, title TEXT NOT NULL,
+                           artist TEXT NOT NULL, duration_ms INTEGER, link TEXT NOT NULL, is_ads_eligible INTEGER, trending_rank INTEGER,
+                           first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY (audio_id, destination_id))""")
+    if cols and "is_ads_eligible" not in cols:
+        await library._exec("""INSERT INTO ig_audio (audio_id, destination_id, title, artist, duration_ms, link, trending_rank, first_seen, last_seen)
+                               SELECT audio_id, destination_id, title, artist, duration_ms, link, trending_rank, first_seen, last_seen
+                               FROM ig_audio_v1 WHERE destination_id IS NOT NULL""")
+        await library._exec("DROP TABLE ig_audio_v1")
 
 
 async def refresh_tokens() -> None:

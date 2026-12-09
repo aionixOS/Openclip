@@ -143,7 +143,7 @@ asyncio.run(library._exec("INSERT INTO ig_audio (audio_id, title, artist, durati
 for p in ("ui", "mcp", "creative-studio"):
     r = client.get("/api/v1/music", params={"destination": ig["id"]}, headers=bearer(p))
     assert r.status_code == 200 and r.json() == [{"audio_id": "a1", "title": "T", "artist": "A", "duration_ms": 1000,
-                                                  "trending_rank": 1, "last_seen": "2026-12-09"}], (p, r.text)
+                                                  "trending_rank": 1, "last_seen": "2026-12-09", "is_ads_eligible": None}], (p, r.text)
 assert client.get("/api/v1/music", headers=bearer("mcp")).status_code == 400
 assert client.get("/api/v1/music", params={"destination": "nope"}, headers=bearer("mcp")).status_code == 400
 for method in ("POST", "PUT", "PATCH", "DELETE"):

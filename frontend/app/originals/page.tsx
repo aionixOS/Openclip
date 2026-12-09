@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { ChevronDown, ExternalLink, Flower2, Scissors, Sprout } from "lucide-react";
-import { ChosenTrack, CopyInput, OriginalPublication, OriginalStatus, Privacy, Track, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb, searchAudio, setOriginalAudio } from "@/lib/originals";
+import { ChosenTrack, CopyInput, OriginalPublication, OriginalStatus, Privacy, Track, approveOriginal, editOriginal, listOriginals, listenUrl, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb, savedAudio, searchAudio, setOriginalAudio } from "@/lib/originals";
 import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, Badge, PlatformBadge, Tabs, EmptyState, Loading, useToast, Tone } from "@/components/library/ui";
 import { useUrlState } from "@/lib/useUrlState";
 
@@ -66,8 +66,13 @@ function TrackPicker({ p, busy, act }: { p: OriginalPublication; busy: boolean; 
     const [open, setOpen] = useState(false);
     const [q, setQ] = useState("");
     const [tracks, setTracks] = useState<Track[] | null>(null);
+    const [shown, setShown] = useState(""); // which list is on screen
     const [err, setErr] = useState("");
-    const find = (query: string) => searchAudio(p.destination_id, query).then((t) => { setTracks(t); setErr(""); }, (e: Error) => setErr(e.message));
+    const show = (label: string) => (t: Track[]) => { setTracks(t); setShown(label); setErr(""); };
+    const fail = (e: Error) => setErr(e.message);
+    const find = (query: string) => searchAudio(p.destination_id, query).then(show(query ? `Instagram results for "${query}"` : "Trending on Instagram now"), fail);
+    // saved first: no Meta call, and every saved track was offered to this account. None saved yet: ask Meta for trending
+    const saved = () => savedAudio(p.destination_id).then((t) => t.length ? show(`Saved for this account (${t.length})`)(t) : find(""), fail);
     const pick = (t: Track) => {
         const chosen: ChosenTrack = { audio_id: t.audio_id, title: t.title, artist: t.artist, audio_volume: 80, video_volume: 50 };
         setOpen(false);
@@ -79,7 +84,7 @@ function TrackPicker({ p, busy, act }: { p: OriginalPublication; busy: boolean; 
                 <span className="font-semibold text-white">Music</span>
                 <span>{p.audio ? `${p.audio.title}${p.audio.artist ? ` · ${p.audio.artist}` : ""} (music ${p.audio.audio_volume}%, video ${p.audio.video_volume}%)` : "none: the video's own sound"}</span>
                 {EDITABLE.includes(p.status) && <>
-                    <button disabled={busy} onClick={() => { setOpen(!open); if (!tracks) find(""); }} className={btnGhost}>{p.audio ? "Change" : "Add music"}</button>
+                    <button disabled={busy} onClick={() => { setOpen(!open); if (!tracks) saved(); }} className={btnGhost}>{p.audio ? "Change" : "Add music"}</button>
                     {p.audio && <button disabled={busy} onClick={() => act(() => setOriginalAudio(p.id, null))} className={btnGhost}>Remove</button>}
                 </>}
             </div>
@@ -88,14 +93,16 @@ function TrackPicker({ p, busy, act }: { p: OriginalPublication; busy: boolean; 
                     <form onSubmit={(e) => { e.preventDefault(); find(q); }} className="flex gap-2">
                         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Instagram music (empty = trending)" className={inputCls} />
                         <button className={btnGhost}>Search</button>
+                        <button type="button" onClick={saved} className={btnGhost}>Saved</button>
                     </form>
                     {err && <p className="text-rose-300">{err}</p>}
+                    {shown && <p className="text-slate-500">{shown}</p>}
                     <ul className="max-h-64 space-y-1 overflow-y-auto">
                         {(tracks ?? []).map((t) => (
                             <li key={t.audio_id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-white/5">
                                 <span>{t.title}<span className="text-slate-500">{t.artist ? ` · ${t.artist}` : ""}{t.duration_ms ? ` · ${Math.round(t.duration_ms / 1000)} s` : ""}</span></span>
                                 <span className="flex gap-2">
-                                    {t.link && <a href={t.link} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">Listen</a>}
+                                    <a href={listenUrl(t)} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">Listen</a>
                                     <button disabled={busy} onClick={() => pick(t)} className="text-emerald-300 hover:underline">Use</button>
                                 </span>
                             </li>
