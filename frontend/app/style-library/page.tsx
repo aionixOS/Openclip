@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import { PageHeader, ErrorBanner, btnGhost, card, useReelPreview } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, btnGhost, card, embedUrl, useReelPreview } from "@/components/library/ui";
 import { req } from "@/lib/library";
 import { getApiBaseUrl } from "@/lib/api";
 
@@ -148,7 +148,32 @@ function StyleDetail({ s, onBack }: { s: ReelStyle; onBack: () => void }) {
     );
 }
 
+// What a style looks like, on its card: our demo when one is served (plays on hover; a click opens the style), else its first
+// benchmark reel through Instagram's embed, cropped past the embed's account header (someone else's reel, so it says Reference).
+function StylePreview({ s, onOpen, onPlay }: { s: ReelStyle; onOpen: () => void; onPlay: (href: string) => (e: React.MouseEvent) => void }) {
+    const bm = s.benchmark_items.find((b) => embedUrl(b.url));
+    const chip = "pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium ring-1 ring-inset";
+    if (s.demo_served) return (
+        <button onClick={onOpen} aria-label={`${s.name}: our demo`} className="relative block h-72 w-full overflow-hidden bg-black">
+            <video src={`${getApiBaseUrl()}/api/style-library/reel-styles/${s.id}/demo#t=0.5`} muted loop playsInline preload="metadata"
+                onMouseEnter={(e) => { e.currentTarget.play().catch(() => {}); }} onMouseLeave={(e) => e.currentTarget.pause()} className="h-full w-full object-cover" />
+            <span className={`${chip} text-emerald-200 ring-emerald-400/30`}>Our demo</span>
+        </button>
+    );
+    if (!bm) return <div className="grid h-72 place-items-center bg-white/[0.02] text-xs text-slate-500">No preview yet</div>;
+    return (
+        <div className="relative h-72 overflow-hidden bg-white">
+            <iframe src={embedUrl(bm.url)!} title={`${s.name}: reference reel by ${bm.creator}`} loading="lazy" tabIndex={-1}
+                className="pointer-events-none absolute inset-x-0 -top-[54px] h-[640px] w-full" />
+            <a href={bm.url} target="_blank" rel="noreferrer" onClick={onPlay(bm.url)} aria-label={`Play ${bm.creator}'s reference reel for ${s.name}`}
+                className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70" />
+            <span className={`${chip} text-slate-200 ring-white/20`}>Reference · {bm.creator}</span>
+        </div>
+    );
+}
+
 function ReelStyles() {
+    const { preview, dialog } = useReelPreview();
     const [lib, setLib] = useState<ReelLibrary | null>(null);
     const [error, setError] = useState("");
     const [open, setOpen] = useState("");
@@ -165,8 +190,9 @@ function ReelStyles() {
                 {lib.styles.map((s) => {
                     const [label, why, cls] = STATUS[s.status] ?? [s.status, "", grey];
                     return (
-                        <li key={s.id}>
-                            <button onClick={() => setOpen(s.id)} className="flex h-full w-full flex-col gap-2 rounded-xl bg-white/[0.02] p-4 text-left ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70">
+                        <li key={s.id} className="flex flex-col overflow-hidden rounded-xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
+                            <StylePreview s={s} onOpen={() => setOpen(s.id)} onPlay={preview} />
+                            <button onClick={() => setOpen(s.id)} className="flex flex-1 flex-col gap-2 p-4 text-left transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70">
                                 <span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{s.name}</span><Badge label={label} title={why} cls={cls} /></span>
                                 <span className="text-xs text-slate-400">{s.route}</span>
                                 <span className="flex flex-wrap gap-1">{tagList(s.tags).slice(0, 8).map((t) => <span key={t} className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-xs text-slate-300">{t}</span>)}</span>
@@ -176,6 +202,7 @@ function ReelStyles() {
                     );
                 })}
             </ul>
+            {dialog}
             {!!lib.proposedStyles.length && (
                 <section>
                     <h3 className="mb-2 text-sm font-semibold text-white">Proposed, not yet styles</h3>
