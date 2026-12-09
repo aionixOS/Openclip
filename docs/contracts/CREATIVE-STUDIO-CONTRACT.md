@@ -89,6 +89,10 @@ All requests go to `127.0.0.1` with `Authorization: Bearer <token>`. The token b
 |---|---|---|---|
 | POST | `/api/v1/ingest` | manifest → `201 {assetId, contentId, status, publications:[…]}`, or `200` with the same body when it already exists | keyed on `contentId`; same `contentId` with different bytes → `409` |
 | GET | `/api/v1/assets/{contentId}` | `{assetId, contentId, status, publications:[{destinationId, platform, status, url, platformId, error, attempts, updatedAt}]}` | read only |
+| GET | `/api/v1/destinations` | `[{id, name, platform, allowOriginal, monetised, connected, …}]` | read only |
+| GET | `/api/v1/originals` | the asset bodies; each publication also has `privacy`, `publishAt`, `approved`, `approvedAt` (`approved` goes back to false after a successful upload) | read only |
+| GET | `/api/v1/petals?destination=<id>` | `[{clipId, title, durationS, rights, holder, commercial, sourceTitle, sourceUrl, campaign}]` (`campaign` is `{name, url, scope, platforms, rules}` for a campaign petal, else `null`): clips cleared for the destination's platform, not rejected, file on disk, not named by a stored original; no path. Unknown, missing or Threads destination → `400` | read only |
+| GET | `/api/v1/petals/{clipId}?destination=<id>` | `{ok, problem, platform, path, sha256, bytes, durationS, rights, licence, holder, commercial, sourceTitle, sourceUrl, campaign}`; `ok` is false with a `problem` when the live petal check refuses or the file is missing. Unknown clip → `404`, bad destination → `400`. `commercial` is true only for a paid campaign, a licence or our own content | read only |
 | GET | `/api/v1/stats` | `[{contentId, format, title, hook, hookFormula, project, doc, publications:[{platform, url, views, likes, comments, shares, saves, avgViewPct, fetchedAt}]}]`, one entry per original with a published publication; unknown values are `null` | read only; refreshed every 6 h (YouTube Data/Analytics API, Instagram media insights; Instagram `avgViewPct` is always `null`) |
 
 Status codes:
@@ -139,7 +143,7 @@ There is exactly one required human step: **Approve to publish, in OpenClip.**
 | Principal | Credential | May | May not |
 |---|---|---|---|
 | `ui` (a person in the browser) | server-side session cookie `oc_session` (a random id; only its sha256 is stored; 30 days; HttpOnly, SameSite=Strict), started by a one-time login link (5-minute nonce, minted by `open.sh`). Writes made with the cookie also need an allowed `Origin` and `X-OpenClip-CSRF: 1`. The ui token itself is accepted only as a Bearer token, for scripts. | everything, including approve, connect and disconnect accounts, settings, production run, recording source rights | — |
-| `creative-studio` (inter-app) | Bearer token (32 random bytes), stored in the macOS Keychain on the Creative Studio side | `POST /api/v1/ingest`, `GET /api/v1/assets/*`, `GET /api/v1/stats` | approve, accounts, settings, library edits, the creator-clip pipeline |
+| `creative-studio` (inter-app) | Bearer token (32 random bytes), stored in the macOS Keychain on the Creative Studio side | `POST /api/v1/ingest`, `GET /api/v1/assets/*`, `GET /api/v1/originals`, `GET /api/v1/destinations`, `GET /api/v1/petals*`, `GET /api/v1/stats` | approve, accounts, settings, library edits, the creator-clip pipeline |
 | `mcp` (agent) | Bearer token, separate | read library and status, `GET /api/v1/assets/*`, `GET /api/v1/originals`, `GET /api/v1/destinations`, `GET /api/v1/stats`, preview a schedule | approve, accounts, settings, rights fields |
 
 - Tokens are stored as files with mode 0600 in OpenClip's `secrets/` directory (mode 0700) and compared in constant time.

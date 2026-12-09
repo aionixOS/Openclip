@@ -121,15 +121,18 @@ for cid in ("good", "norights", "nope"):
     open(os.path.join(tmp, f"{cid}.mp4"), "wb").write(cid.encode() * 1000)
 petals = lambda dest: client.get("/api/v1/petals", params={"destination": dest}, headers=cs)
 petal = lambda cid, dest: client.get(f"/api/v1/petals/{cid}", params={"destination": dest}, headers=cs)
+# the credit and the campaign's rules travel with the petal (the producer burns in #Ad and keeps the submission window)
+CITE = {"sourceTitle": "PLAYING GTA 6 (DAY 2)", "sourceUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+        "campaign": {k: TERMS[k] for k in ("name", "url", "scope", "platforms", "rules")}}
 r = petals(IG)
 assert r.status_code == 200 and r.json() == [{"clipId": "good", "title": "Kai in GTA 6", "durationS": 30, "rights": "campaign",
-                                               "holder": "Kai Cenat", "commercial": True}], r.text  # no rights / rejected: left out
+                                               "holder": "Kai Cenat", "commercial": True, **CITE}], r.text  # no rights / rejected: left out
 assert "path" not in r.text and tmp not in r.text
 assert petals(YT).json() == []  # the campaign covers Instagram only
 b = petal("good", IG).json()
 assert b == {"ok": True, "problem": None, "platform": "instagram", "path": os.path.join(tmp, "good.mp4"),
              "sha256": hashlib.sha256(b"good" * 1000).hexdigest(), "bytes": 4000, "durationS": 30, "rights": "campaign",
-             "licence": None, "holder": "Kai Cenat", "commercial": True}, b
+             "licence": None, "holder": "Kai Cenat", "commercial": True, **CITE}, b
 b = petal("good", YT).json()
 assert b["ok"] is False and "doesn't cover YouTube" in b["problem"] and b["platform"] == "youtube", b
 assert petal("nope", IG).json()["problem"] == "the clip was rejected"

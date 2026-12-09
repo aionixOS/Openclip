@@ -385,6 +385,14 @@ def _sha256(path: str) -> tuple[str, int]:
         return hashlib.file_digest(f, "sha256").hexdigest(), os.fstat(f.fileno()).st_size  # file_digest reads in chunks
 
 
+def _petal_cite(c: dict, platform: str) -> dict:
+    """What a cut needs to credit a petal and keep its campaign's rules (the #Ad, the submission window): the source
+    video's title and URL, and the campaign terms that cover this platform (null when it is not a campaign petal)."""
+    terms = library.campaign_terms(c, platform)
+    return {"sourceTitle": c.get("source_title"), "sourceUrl": c.get("source_url"),
+            "campaign": terms and {k: terms.get(k) for k in ("name", "url", "scope", "platforms", "rules")} or None}
+
+
 @router.get("/api/v1/petals")
 async def api_v1_petals(destination: str = ""):
     """Petals Creative Studio may cut from for this destination, best first: cleared for its platform (petal_problem), not
@@ -394,7 +402,7 @@ async def api_v1_petals(destination: str = ""):
             if c["id"] not in used and _clip_problem(c, platform) is None and c.get("abs_path") and os.path.isfile(c["abs_path"])]
     rows.sort(key=lambda c: -(c.get("moment_score") or c.get("viral_score") or 0))
     return [{"clipId": c["id"], "title": c["title"], "durationS": c["duration"], "rights": c["source_rights"], "holder": c["channel_name"],
-             "commercial": library.rights_commercial(c["source_rights"])} for c in rows]
+             "commercial": library.rights_commercial(c["source_rights"]), **_petal_cite(c, platform)} for c in rows]
 
 
 @router.get("/api/v1/petals/{clip_id}")
@@ -415,7 +423,7 @@ async def api_v1_petal(clip_id: str, destination: str = ""):
         licence = None
     return {"ok": problem is None, "problem": problem, "platform": platform, "path": path, "sha256": sha, "bytes": size,
             "durationS": c["duration"], "rights": c["source_rights"], "licence": licence, "holder": c["channel_name"],
-            "commercial": library.rights_commercial(c["source_rights"])}
+            "commercial": library.rights_commercial(c["source_rights"]), **_petal_cite(c, platform)}
 
 
 @router.get("/api/originals/{pub_id}/video")
