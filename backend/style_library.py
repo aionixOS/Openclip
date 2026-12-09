@@ -29,6 +29,7 @@ router = APIRouter()
 ROOT = os.path.expanduser("~/personal/cs-projects/_library/reel-styles")
 CS_CLI = os.path.expanduser("~/personal/creative-studio/dist/cli/main.js")
 CS_PROJECTS = os.path.expanduser("~/personal/cs-projects")
+TEMPLATE_DEMOS = os.path.expanduser("~/personal/cs-projects/_library/template-demos")  # <template-id>/demo.mp4
 DEMO_ROOT = CS_PROJECTS  # INDEX.json demo paths are relative to ROOT and may point into ../../originals/<channel>/<run>/
 CS_TIMEOUT = 20
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -122,9 +123,31 @@ def ask_creative_studio() -> dict:
     return {"available": True, "templates": out[1], "styles": out[2]}
 
 
+def template_demo_path(template_id: str) -> Optional[str]:
+    """A Creative Studio template's demo: <TEMPLATE_DEMOS>/<id>/demo.mp4 when its real path stays inside TEMPLATE_DEMOS, else None."""
+    if not SLUG.fullmatch(template_id):
+        return None
+    root = os.path.realpath(TEMPLATE_DEMOS)
+    real = os.path.realpath(os.path.join(root, template_id, "demo.mp4"))
+    return real if os.path.commonpath([root, real]) == root and real.endswith(".mp4") and os.path.isfile(real) else None
+
+
 @router.get("/api/style-library/creative-studio")
 async def api_creative_studio():
-    return await asyncio.to_thread(ask_creative_studio)
+    d = await asyncio.to_thread(ask_creative_studio)
+    for t in d.get("templates", {}).get("items", []) if d["available"] else []:
+        t["demo_served"] = template_demo_path(str(t.get("id", ""))) is not None
+    return d
+
+
+@router.get("/api/style-library/templates/{template_id}/demo")
+async def api_template_demo(template_id: str):
+    if not SLUG.fullmatch(template_id):
+        raise HTTPException(400, "A template id is lowercase letters, digits and dashes")
+    path = template_demo_path(template_id)
+    if not path:
+        raise HTTPException(404, "No demo rendered for this template yet")
+    return FileResponse(path, media_type="video/mp4")
 
 
 @router.get("/api/style-library/music-accounts")

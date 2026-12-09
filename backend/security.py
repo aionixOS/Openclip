@@ -265,6 +265,7 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/api/style-library/reel-styles"): UI,
     ("GET", "/api/style-library/reel-styles/{style_id}/demo"): UI,
     ("GET", "/api/style-library/creative-studio"): UI,
+    ("GET", "/api/style-library/templates/{template_id}/demo"): UI,
     ("GET", "/api/style-library/music-accounts"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,
     # Creative Studio originals (ingest.py, originals.py): the apps deliver and read; only a person edits, approves, rejects, previews and sets the flags

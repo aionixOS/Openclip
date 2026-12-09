@@ -22,7 +22,7 @@ interface ReelLibrary {
     updated: string; styles: ReelStyle[]; proposedStyles: { id: string; evidence: string }[]; captionPresets: { id: string; status: string }[];
     captionPreset: string | null; readme: string | null; roadmap: string | null; benchmarksChecked: string | null;
 }
-interface CsTemplate { id: string; name: string; description: string; source: string; category: string; version: number; versions: number; aspect: string; durationS: number; shots: number; cameras: string[]; warnings: string[] }
+interface CsTemplate { id: string; name: string; description: string; source: string; category: string; version: number; versions: number; aspect: string; durationS: number; shots: number; cameras: string[]; warnings: string[]; demo_served?: boolean }
 interface CsGroup { id: string; kind: string; name: string; tags: string[]; builtIn?: boolean; tokens: Record<string, unknown>; notes?: string }
 type CsLibraries = { available: false; reason: string } | {
     available: true; templates: { items: CsTemplate[]; problems: string[] }; styles: { groups: CsGroup[]; stacks: { id: string; name: string; groups: string[] }[]; kinds: string[]; problems: string[] };
@@ -120,30 +120,57 @@ function Benchmarks({ items }: { items: Benchmark[] }) {
 
 const tagList = (t: ReelStyle["tags"]) => Object.entries(t).filter(([k]) => ["niches", "formats", "tones"].includes(k)).flatMap(([, v]) => (Array.isArray(v) ? v : [v]));
 
+const demoSrc = (id: string) => `${getApiBaseUrl()}/api/style-library/reel-styles/${id}/demo`;
+
+// Our own demo, muted, playing while the pointer is on it: the reel style and template cards. A template card has no
+// detail view to open, so there it keeps the native controls (sound, full screen).
+function HoverVideo({ src, label, onClick }: { src: string; label: string; onClick?: () => void }) {
+    const v = (
+        <video src={`${src}#t=0.5`} muted loop playsInline preload="metadata" aria-label={label} controls={!onClick}
+            onMouseEnter={(e) => { e.currentTarget.play().catch(() => {}); }} onMouseLeave={(e) => e.currentTarget.pause()} className="h-full w-full object-cover" />
+    );
+    const cls = "relative block h-72 w-full overflow-hidden bg-black";
+    return onClick ? <button onClick={onClick} className={cls}>{v}<Chip text="Our demo" /></button> : <div className={cls}>{v}<Chip text="Our demo" /></div>;
+}
+
+const Chip = ({ text, tone = "text-emerald-200 ring-emerald-400/30" }: { text: string; tone?: string }) =>
+    <span className={`pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tone}`}>{text}</span>;
+
+// One style: what it looks like on the left (our demo, else its strongest reference reel), what it is on the right.
 function StyleDetail({ s, onBack }: { s: ReelStyle; onBack: () => void }) {
     const [label, why, cls] = STATUS[s.status] ?? [s.status, "", grey];
+    const ref = s.benchmark_items.find((b) => embedUrl(b.url));
     return (
         <div className="flex flex-col gap-5">
             <button onClick={onBack} className={`${btnGhost} self-start !py-1 text-xs`}><ArrowLeft className="h-3.5 w-3.5" /> All styles</button>
-            <div>
-                <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-semibold text-white">{s.name}</h2><Badge label={label} title={why} cls={cls} /></div>
-                <p className="mt-1 text-sm text-slate-400">Route: {s.route}</p>
-                <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[7rem_1fr]">
-                    {Object.entries(s.tags).map(([k, v]) => <Fragment key={k}><dt className="capitalize text-slate-500">{k}</dt><dd className="text-slate-300">{Array.isArray(v) ? v.join(", ") : v}</dd></Fragment>)}
-                </dl>
+            <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+                <aside className="flex flex-col gap-2 lg:sticky lg:top-24 lg:self-start">
+                    {s.demo_served ? <>
+                        <video controls playsInline preload="metadata" src={demoSrc(s.id)} className="aspect-[9/16] w-full rounded-xl bg-black object-contain" />
+                        <p className="text-xs text-emerald-200/80">Our demo</p>
+                    </> : ref ? <>
+                        <iframe src={embedUrl(ref.url)!} title={`${s.name}: reference reel by ${ref.creator}`} className="h-[min(78vh,640px)] w-full rounded-xl bg-white" />
+                        <p className="text-xs text-slate-500">No demo of ours yet. Reference reel by <span className="text-slate-300">{ref.creator}</span>, someone else&apos;s work.</p>
+                    </> : <div className="grid aspect-[9/16] place-items-center rounded-xl bg-white/[0.02] text-sm text-slate-500 ring-1 ring-inset ring-white/[0.06]">No demo rendered yet</div>}
+                    {s.demo && !s.demo_served && <p className="text-xs text-amber-200/80">The demo ({s.demo}) isn&apos;t served here: it is missing, not an .mp4, or outside cs-projects.</p>}
+                </aside>
+                <div className="flex min-w-0 flex-col gap-5">
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-semibold text-white">{s.name}</h2><Badge label={label} title={why} cls={cls} /></div>
+                        <p className="mt-1 text-sm text-slate-400">Route: {s.route}</p>
+                        <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[7rem_1fr]">
+                            {Object.entries(s.tags).map(([k, v]) => <Fragment key={k}><dt className="capitalize text-slate-500">{k}</dt><dd className="text-slate-300">{Array.isArray(v) ? v.join(", ") : v}</dd></Fragment>)}
+                        </dl>
+                    </div>
+                    <section>
+                        <h3 className="mb-2 text-sm font-semibold text-white">Benchmark reels</h3>
+                        <Benchmarks items={s.benchmark_items} />
+                    </section>
+                    <section className="rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]">
+                        {s.markdown ? <Markdown text={s.markdown} /> : <p className="text-sm text-slate-500">STYLE.md is missing.</p>}
+                    </section>
+                </div>
             </div>
-            <section>
-                <h3 className="mb-2 text-sm font-semibold text-white">Demo</h3>
-                {s.demo_served ? <video controls preload="metadata" className="max-h-[32rem] rounded-xl bg-black" src={`${getApiBaseUrl()}/api/style-library/reel-styles/${s.id}/demo`} />
-                    : <p className="text-sm text-slate-500">{s.demo ? `The demo (${s.demo}) isn't served here: it is missing, not an .mp4, or outside cs-projects.` : "No demo rendered yet."}</p>}
-            </section>
-            <section>
-                <h3 className="mb-2 text-sm font-semibold text-white">Benchmark reels</h3>
-                <Benchmarks items={s.benchmark_items} />
-            </section>
-            <section className="rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]">
-                {s.markdown ? <Markdown text={s.markdown} /> : <p className="text-sm text-slate-500">STYLE.md is missing.</p>}
-            </section>
         </div>
     );
 }
@@ -152,14 +179,7 @@ function StyleDetail({ s, onBack }: { s: ReelStyle; onBack: () => void }) {
 // benchmark reel through Instagram's embed, cropped past the embed's account header (someone else's reel, so it says Reference).
 function StylePreview({ s, onOpen, onPlay }: { s: ReelStyle; onOpen: () => void; onPlay: (href: string) => (e: React.MouseEvent) => void }) {
     const bm = s.benchmark_items.find((b) => embedUrl(b.url));
-    const chip = "pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium ring-1 ring-inset";
-    if (s.demo_served) return (
-        <button onClick={onOpen} aria-label={`${s.name}: our demo`} className="relative block h-72 w-full overflow-hidden bg-black">
-            <video src={`${getApiBaseUrl()}/api/style-library/reel-styles/${s.id}/demo#t=0.5`} muted loop playsInline preload="metadata"
-                onMouseEnter={(e) => { e.currentTarget.play().catch(() => {}); }} onMouseLeave={(e) => e.currentTarget.pause()} className="h-full w-full object-cover" />
-            <span className={`${chip} text-emerald-200 ring-emerald-400/30`}>Our demo</span>
-        </button>
-    );
+    if (s.demo_served) return <HoverVideo src={demoSrc(s.id)} label={`${s.name}: our demo`} onClick={onOpen} />;
     if (!bm) return <div className="grid h-72 place-items-center bg-white/[0.02] text-xs text-slate-500">No preview yet</div>;
     return (
         <div className="relative h-72 overflow-hidden bg-white">
@@ -167,7 +187,7 @@ function StylePreview({ s, onOpen, onPlay }: { s: ReelStyle; onOpen: () => void;
                 className="pointer-events-none absolute inset-x-0 -top-[54px] h-[640px] w-full" />
             <a href={bm.url} target="_blank" rel="noreferrer" onClick={onPlay(bm.url)} aria-label={`Play ${bm.creator}'s reference reel for ${s.name}`}
                 className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70" />
-            <span className={`${chip} text-slate-200 ring-white/20`}>Reference · {bm.creator}</span>
+            <Chip text={`Reference · ${bm.creator}`} tone="text-slate-200 ring-white/20" />
         </div>
     );
 }
@@ -241,12 +261,15 @@ function CreativeStudio() {
                 <h3 className="mb-2 text-sm font-semibold text-white">Short-form templates <span className="font-normal text-slate-500">{d.templates.items.length}</span></h3>
                 <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {d.templates.items.map((t) => (
-                        <li key={`${t.source}:${t.id}`} className="flex flex-col gap-1.5 rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]">
+                        <li key={`${t.source}:${t.id}`} className="flex flex-col overflow-hidden rounded-xl bg-white/[0.02] ring-1 ring-inset ring-white/[0.06]">
+                            {t.demo_served && <HoverVideo src={`${getApiBaseUrl()}/api/style-library/templates/${t.id}/demo`} label={`${t.name}: our demo`} />}
+                            <div className="flex flex-col gap-1.5 p-4">
                             <span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-white">{t.name}</span><Badge label={t.source === "builtin" ? "Built-in" : "Library"} cls={grey} /></span>
                             <span className="text-xs text-slate-500">{t.category} · v{t.version}{t.versions > 1 ? ` of ${t.versions}` : ""} · {t.aspect} · {t.durationS} s · {t.shots} shots</span>
                             <span className="text-sm text-slate-400">{t.description}</span>
                             {!!t.cameras?.length && <span className="text-xs text-slate-500">Cameras: {t.cameras.join(", ")}</span>}
                             {t.warnings?.map((w) => <span key={w} className="text-xs text-amber-200">{w}</span>)}
+                            </div>
                         </li>
                     ))}
                 </ul>
