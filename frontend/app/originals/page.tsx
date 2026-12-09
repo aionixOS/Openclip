@@ -1,24 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { ChevronDown, ExternalLink, Flower2, Scissors, Sprout } from "lucide-react";
 import { ChosenTrack, CopyInput, OriginalPublication, OriginalStatus, Privacy, Track, approveOriginal, editOriginal, listOriginals, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb, searchAudio, setOriginalAudio } from "@/lib/originals";
-import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, Badge, PlatformBadge, Tabs, EmptyState, Loading, useToast, Tone } from "@/components/library/ui";
+import { useUrlState } from "@/lib/useUrlState";
 
-const STATUS: Record<OriginalStatus, { label: string; chip: string }> = {
-    awaiting_approval: { label: "Awaiting approval", chip: "bg-amber-500/15 text-amber-200 ring-amber-400/30" },
-    approved: { label: "Approved", chip: "bg-violet-500/15 text-violet-300 ring-violet-400/30" },
-    uploading: { label: "Uploading", chip: "bg-sky-500/15 text-sky-300 ring-sky-400/30" },
-    published: { label: "Uploaded", chip: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30" },
-    failed_retryable: { label: "Failed, retrying", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
-    failed_terminal: { label: "Failed: needs you", chip: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
-    rejected: { label: "Rejected", chip: "bg-slate-500/15 text-slate-300 ring-slate-400/30" },
+const STATUS: Record<OriginalStatus, { label: string; tone: Tone }> = {
+    awaiting_approval: { label: "Awaiting approval", tone: "warning" },
+    approved: { label: "Approved", tone: "accent" },
+    uploading: { label: "Uploading", tone: "info" },
+    published: { label: "Uploaded", tone: "success" },
+    failed_retryable: { label: "Failed, retrying", tone: "danger" },
+    failed_terminal: { label: "Failed: needs you", tone: "danger" },
+    rejected: { label: "Rejected", tone: "neutral" },
 };
 const EDITABLE: OriginalStatus[] = ["awaiting_approval", "approved", "failed_retryable", "failed_terminal"];
 const REJECTABLE: OriginalStatus[] = ["awaiting_approval", "approved"]; // before the upload starts
 // the page's tabs: everything not yet uploaded or rejected is still pending (failures included: they need you)
 const TABS = { pending: "Budding", published: "In bloom", rejected: "Pruned" } as const;
 type Tab = keyof typeof TABS;
+const TAB_IDS = Object.keys(TABS) as Tab[];
+const EMPTY: Record<Tab, { icon: typeof Sprout; title: string; text: string }> = {
+    pending: { icon: Sprout, title: "Nothing budding", text: "Creative Studio deliveries land here for your approval." },
+    published: { icon: Flower2, title: "Nothing in bloom yet", text: "Flowers show here once they're uploaded." },
+    rejected: { icon: Scissors, title: "Nothing pruned", text: "Flowers you reject show here. They're never uploaded." },
+};
 const tabOf = (s: OriginalStatus): Tab => (s === "published" || s === "rejected" ? s : "pending");
 const btnReject = "inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 transition disabled:opacity-40";
 
@@ -29,6 +36,7 @@ const toLocal = (iso: string | null) => {
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
 const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "as soon as approved");
 
 function copyOf(p: OriginalPublication): CopyInput {
     return { title: p.title, description: p.description, caption: p.caption, hashtags: p.hashtags, tags: p.tags, privacy: p.privacy, publish_at: p.publish_at, trial: p.trial };
@@ -44,6 +52,8 @@ const toCopy = (f: Form): CopyInput => ({
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
     return <label className="block text-xs font-medium text-slate-400">{label}<div className="mt-1">{children}</div></label>;
 }
+
+const Legend = ({ children }: { children: React.ReactNode }) => <legend className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">{children}</legend>;
 
 function Yes({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
     return <span className={ok ? "text-emerald-300" : "text-rose-300"}>{ok ? yes : no}</span>;
@@ -98,25 +108,49 @@ function TrackPicker({ p, busy, act }: { p: OriginalPublication; busy: boolean; 
     );
 }
 
-function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onChanged: () => void; onError: (m: string) => void }) {
+function OriginalCard({ p, open, onToggle, onChanged }: { p: OriginalPublication; open: boolean; onToggle: () => void; onChanged: () => void }) {
+    const toast = useToast();
     const [f, setF] = useState<Form>(toForm(copyOf(p)));
     const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
     const [rejecting, setRejecting] = useState(false);
     const [reason, setReason] = useState("");
     const dirty = JSON.stringify(toCopy(f)) !== JSON.stringify(copyOf(p));
     const editable = EDITABLE.includes(p.status);
     const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
-    const act = async (fn: () => Promise<unknown>) => {
+    // errors stay on the card they belong to; success is a toast, since the card may move to another tab
+    const act = async (fn: () => Promise<unknown>, done?: string) => {
         setBusy(true);
-        try { await fn(); onChanged(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+        setError("");
+        try { await fn(); if (done) toast({ message: done, tone: "success" }); onChanged(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
     };
     const r = p.rights;
     const meta = p.platform === "threads" ? "Threads" : "Instagram"; // name for non-YouTube rows
     const portrait = p.file && p.file.height > p.file.width;
     const thumb = `${originalThumbUrl(p.id)}?v=${encodeURIComponent(p.updated_at)}`; // a replaced thumbnail keeps its URL: bust the cache
+    const account = p.platform !== "youtube" ? (p.ig_username ? `@${p.ig_username}` : "not connected") : (p.yt_channel_title ?? "not connected");
+    const why = dirty ? "Save your changes first: an edit needs a fresh approval." : p.problems.length ? `Fix ${p.problems.length === 1 ? "the problem" : `the ${p.problems.length} problems`} above first.` : "";
+    const body = `flower-${p.id}`;
 
     return (
-        <div className={`${card} grid gap-6 p-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]`}>
+        <div className={`${card} overflow-hidden`}>
+            <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={body}
+                className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {p.has_thumbnail ? <img src={thumb} alt="" className="h-14 w-14 flex-none rounded-lg object-cover ring-1 ring-white/10" />
+                    : <span className="grid h-14 w-14 flex-none place-items-center rounded-lg bg-white/5 text-slate-500 ring-1 ring-inset ring-white/10"><Flower2 className="h-5 w-5" aria-hidden /></span>}
+                <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-white">{p.title || "Untitled"}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <Badge>{FORMAT[p.format]}{p.pieces.length > 1 ? ` · ${p.pieces.length}` : ""}</Badge>
+                        <PlatformBadge platform={p.platform} account={p.destination_name ?? "deleted channel"} />
+                        <span className="text-xs text-slate-500">{p.status === "published" ? "Uploaded" : `Uploads ${when(p.publish_at)}`}</span>
+                    </span>
+                </span>
+                <Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge>
+                <ChevronDown aria-hidden className={`h-4 w-4 flex-none text-slate-500 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+            </button>
+            {open && <div id={body} className="grid gap-6 border-t border-white/[0.06] p-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <div className="space-y-3">
                 <div className={p.pieces.length > 1 ? "flex snap-x gap-3 overflow-x-auto" : ""}>
                     {p.pieces.map((ext, i) => ext === "jpg"
@@ -170,19 +204,18 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
 
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
-                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[p.status].chip}`}>{STATUS[p.status].label}</span>
-                    <span className="rounded-full bg-white/5 px-2.5 py-0.5 text-xs text-slate-300 ring-1 ring-inset ring-white/10">{FORMAT[p.format]}{p.pieces.length > 1 ? ` · ${p.pieces.length} pieces` : ""}</span>
-                    <span className="text-sm text-white">{p.destination_name ?? "deleted channel"}</span>
-                    <span className="text-xs text-slate-500">{p.platform !== "youtube" ? `${meta}: ${p.ig_username ? "@" + p.ig_username : "not connected"}` : `YouTube: ${p.yt_channel_title ?? "not connected"}`}</span>
+                    <span className="text-xs text-slate-500">Posts as {account}{p.pieces.length > 1 ? ` · ${p.pieces.length} pieces` : ""}</span>
                     {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-300 hover:underline">Open <ExternalLink className="h-3 w-3" /></a>}
                 </div>
                 {p.hook && <p className="text-xs text-slate-500">Hook: {p.hook}</p>}
+                {error && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</p>}
                 {p.error && p.status !== "rejected" && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{p.error}</p>}
                 {p.format === "story" && <p className="text-xs text-slate-400">A Story has no caption: the caption and hashtags below are not posted, and it disappears after 24 hours.</p>}
                 {p.platform === "instagram" && p.format === "reel" && <TrackPicker p={p} busy={busy} act={act} />}
                 {p.problems.length > 0 && <ul className="list-disc rounded-lg bg-amber-500/10 py-2 pl-7 pr-3 text-xs text-amber-100">{p.problems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
 
                 <fieldset disabled={!editable || busy} className="space-y-3">
+                    <Legend>Copy</Legend>
                     <Field label="Title"><input value={f.title} maxLength={100} onChange={(e) => set("title", e.target.value)} className={inputCls} /></Field>
                     <Field label="Description"><textarea value={f.description} rows={5} onChange={(e) => set("description", e.target.value)} className={inputCls} /></Field>
                     <Field label="Caption (other platforms; not sent to YouTube)"><textarea value={f.caption} rows={2} onChange={(e) => set("caption", e.target.value)} className={inputCls} /></Field>
@@ -192,6 +225,9 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                     <Field label="Tags (comma-separated)">
                         <input value={f.tags} onChange={(e) => set("tags", e.target.value)} className={inputCls} />
                     </Field>
+                </fieldset>
+                <fieldset disabled={!editable || busy}>
+                    <Legend>Schedule</Legend>
                     <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="Privacy">
                             <select value={f.privacy} onChange={(e) => set("privacy", e.target.value as Privacy)} className={inputCls}>
@@ -216,13 +252,14 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                 </details>
 
                 <div className="flex flex-wrap items-center gap-3">
-                    {editable && <button disabled={!dirty || busy} onClick={() => act(() => editOriginal(p.id, toCopy(f)))} className={`${btnGhost} disabled:opacity-40`}>Save changes</button>}
+                    {editable && <button disabled={!dirty || busy} onClick={() => act(() => editOriginal(p.id, toCopy(f)), "Changes saved.")} className={`${btnGhost} disabled:opacity-40`}>Save changes</button>}
                     {p.status === "awaiting_approval" && (
-                        <button disabled={dirty || busy || p.problems.length > 0} onClick={() => act(() => approveOriginal(p.id))} className={`${btnPrimary} disabled:opacity-40`}>
+                        <button disabled={!!why || busy} aria-describedby={why ? `${body}-why` : undefined}
+                            onClick={() => act(() => approveOriginal(p.id), `Approved: uploads ${when(p.publish_at)}.`)} className={`${btnPrimary} disabled:opacity-40`}>
                             Approve to publish ({p.privacy}{p.trial ? ", trial" : ""})
                         </button>
                     )}
-                    {dirty && <span className="text-xs text-amber-300">Save first: an edit needs a fresh approval.</span>}
+                    {p.status === "awaiting_approval" && why && <span id={`${body}-why`} className="text-xs text-amber-300">{why}</span>}
                     {REJECTABLE.includes(p.status) && !rejecting && (
                         <button disabled={busy} onClick={() => setRejecting(true)} className={btnReject}>Reject</button>
                     )}
@@ -238,20 +275,23 @@ function OriginalCard({ p, onChanged, onError }: { p: OriginalPublication; onCha
                             <input value={reason} maxLength={1000} disabled={busy} onChange={(e) => setReason(e.target.value)} className={inputCls} />
                         </Field>
                         <div className="flex gap-3">
-                            <button disabled={busy} onClick={() => act(() => rejectOriginal(p.id, reason))} className={btnReject}>Confirm reject</button>
+                            <button disabled={busy} onClick={() => act(() => rejectOriginal(p.id, reason), "Rejected: it won't be uploaded.")} className={btnReject}>Confirm reject</button>
                             <button disabled={busy} onClick={() => { setRejecting(false); setReason(""); }} className={btnGhost}>Cancel</button>
                         </div>
                     </div>
                 )}
             </div>
+            </div>}
         </div>
     );
 }
 
-export default function OriginalsPage() {
+function OriginalsPage() {
     const [items, setItems] = useState<OriginalPublication[] | null>(null);
-    const [tab, setTab] = useState<Tab>("pending");
-    const [channel, setChannel] = useState("");
+    const [tab, setTab] = useUrlState<Tab>("tab", "pending", TAB_IDS);
+    const channels = [...new Map((items ?? []).map((p) => [p.destination_id, p.destination_name ?? "deleted channel"])).entries()];
+    const [channel, setChannel] = useUrlState<string>("channel", "", channels.map(([id]) => id));
+    const [open, setOpen] = useState<Set<string>>(new Set());
     const [error, setError] = useState("");
     const load = useCallback(async () => {
         try { setItems(await listOriginals()); setError(""); } catch (e) { setError((e as Error).message); }
@@ -259,28 +299,33 @@ export default function OriginalsPage() {
     useEffect(() => { listOriginals().then(setItems, (e: Error) => setError(e.message)); }, []);
     const inChannel = (items ?? []).filter((p) => !channel || p.destination_id === channel);
     const shown = inChannel.filter((p) => tabOf(p.status) === tab);
-    const channels = [...new Map((items ?? []).map((p) => [p.destination_id, p.destination_name ?? "deleted channel"])).entries()];
+    const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
+    const empty = EMPTY[tab];
 
     return (
-        <main className="mx-auto max-w-7xl px-6 py-10 lg:px-20">
+        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader title="Flowers" subtitle="Finished flowers from Creative Studio. Nothing is uploaded until you approve it here; private is the default."
-                actions={<select value={channel} onChange={(e) => setChannel(e.target.value)} className={`${inputCls} !w-56 text-sm`} aria-label="Channel">
+                actions={channels.length > 1 && <select value={channel} onChange={(e) => setChannel(e.target.value)} className={`${inputCls} !w-56 text-sm`} aria-label="Channel">
                     <option value="" className="bg-slate-900">All channels</option>
                     {channels.map(([id, name]) => <option key={id} value={id} className="bg-slate-900">{name}</option>)}
                 </select>} />
-            <div role="tablist" className="mb-6 flex gap-2">
-                {(Object.keys(TABS) as Tab[]).map((t) => (
-                    <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                        className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === t ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5"}`}>
-                        {TABS[t]} <span className="text-slate-500">{inChannel.filter((p) => tabOf(p.status) === t).length}</span>
-                    </button>
-                ))}
-            </div>
+            <Tabs label="Flowers by status" value={tab} onChange={setTab} className="mb-6"
+                items={TAB_IDS.map((t) => ({ id: t, label: TABS[t], count: items ? inChannel.filter((p) => tabOf(p.status) === t).length : undefined }))} />
             {error && <ErrorBanner message={error} onRetry={load} />}
-            {items && shown.length === 0 && <p className="text-sm text-slate-500">Nothing {TABS[tab].toLowerCase()}{channel ? " for this channel" : ""}.</p>}
-            <div className="space-y-6">
-                {shown.map((p) => <OriginalCard key={`${p.id}:${p.updated_at}:${p.status}`} p={p} onChanged={load} onError={setError} />)}
-            </div>
-        </main>
+            {!items ? !error && <Loading label="Loading flowers" className="h-[5.5rem]" />
+                : shown.length === 0 ? <EmptyState icon={empty.icon} title={empty.title}
+                    action={channel ? <button onClick={() => setChannel("")} className={btnGhost}>Show all channels</button> : undefined}>
+                    {channel ? `Nothing here for this channel. ${empty.text}` : empty.text}</EmptyState>
+                : <div className="space-y-3">
+                    {/* keyed by the saved copy, not updated_at: a refresh after a status change keeps half-typed edits */}
+                    {shown.map((p) => <OriginalCard key={`${p.id}:${JSON.stringify(copyOf(p))}`} p={p} open={open.has(p.id) !== (shown.length === 1)}
+                        onToggle={() => toggle(p.id)} onChanged={load} />)}
+                </div>}
+        </div>
     );
+}
+
+// useSearchParams (tab and channel) needs a Suspense boundary for the production build
+export default function OriginalsRoute() {
+    return <Suspense fallback={null}><OriginalsPage /></Suspense>;
 }

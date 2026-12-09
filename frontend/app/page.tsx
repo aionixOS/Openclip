@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Film, Loader2, Moon, Send, Sparkles, Tv } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Film, Loader2, Moon, Send, Sparkles, Tv, Users } from "lucide-react";
 import { Dashboard, getDashboard, fmtDate, STATUS_META } from "@/lib/library";
 import { readiness } from "@/lib/readiness";
-import { PageHeader, ErrorBanner, card } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, card, Badge, EmptyState, Skeleton, btnPrimary } from "@/components/library/ui";
+import type { Tone } from "@/components/library/ui";
 
-const READINESS = {
-    low: { label: "Needs petals", cls: "bg-rose-500/15 text-rose-300 ring-rose-400/30" },
-    ok: { label: "Enough for today", cls: "bg-amber-500/15 text-amber-300 ring-amber-400/30" },
-    full: { label: "Well stocked", cls: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30" },
+const READINESS: Record<string, { label: string; tone: Tone }> = {
+    low: { label: "Needs petals", tone: "danger" },
+    ok: { label: "Enough for today", tone: "warning" },
+    full: { label: "Well stocked", tone: "success" },
 };
 
 function Stat({ label, value, icon: Icon, accent, href }: { label: string; value: number | string; icon: React.ElementType; accent: string; href?: string }) {
@@ -23,7 +24,7 @@ function Stat({ label, value, icon: Icon, accent, href }: { label: string; value
             <span className="text-3xl font-bold tabular-nums text-white">{value}</span>
         </div>
     );
-    return href ? <Link href={href} className="block h-full focus:outline-none focus:ring-2 focus:ring-primary/70 rounded-2xl">{body}</Link> : body;
+    return href ? <Link href={href} className="block h-full rounded-2xl">{body}</Link> : body;
 }
 
 export default function DashboardPage() {
@@ -41,7 +42,7 @@ export default function DashboardPage() {
 
     useEffect(() => {
         load();
-        const t = setInterval(load, 15000);
+        const t = setInterval(() => document.visibilityState === "visible" && load(), 15000); // no polling in a background tab
         return () => clearInterval(t);
     }, [load]);
 
@@ -53,7 +54,7 @@ export default function DashboardPage() {
             {error && <ErrorBanner message={error} onRetry={load} />}
 
             {!d && !error ? (
-                <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-32 animate-pulse rounded-2xl bg-white/[0.04]" />)}</div>
+                <div role="status" aria-label="Loading" className="grid grid-cols-2 gap-4 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-32 rounded-2xl" />)}</div>
             ) : d && (
                 <>
                     {/* Production status */}
@@ -88,7 +89,12 @@ export default function DashboardPage() {
                     </div>
 
                     {/* Channel breakdown */}
-                    <h2 className="mb-3 mt-10 text-lg font-semibold text-white">Channels</h2>
+                    <h2 className="mb-3 mt-10 text-lg font-semibold text-white">Source channels</h2>
+                    {d.channels.length === 0 ? (
+                        <EmptyState icon={Users} title="No source channels yet" action={<Link href="/channels" className={btnPrimary}>Add a channel</Link>}>
+                            Petals are cut from the flowers of the creators you add.
+                        </EmptyState>
+                    ) : (
                     <div className={`${card} overflow-x-auto`}>
                         <table className="w-full min-w-[640px] text-sm">
                             <thead>
@@ -107,23 +113,21 @@ export default function DashboardPage() {
                                         <tr key={c.id} className="border-b border-white/[0.04] last:border-0 hover:bg-white/[0.02]">
                                             <td className="px-5 py-3">
                                                 <Link href={`/library?channel=${c.id}`} className="font-semibold text-white hover:underline">{c.name}</Link>
-                                                {!c.active && <span className="ml-2 text-xs text-slate-500">inactive</span>}
+                                                {!c.active && <Badge className="ml-2">Paused</Badge>}
                                             </td>
                                             {(["generated", "ready", "uploaded", "published"] as const).map((s) => (
                                                 <td key={s} className="px-3 py-3 text-right tabular-nums text-slate-200">{c.counts[s] ?? 0}</td>
                                             ))}
                                             <td className="px-5 py-3 text-right">
-                                                <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${r.cls}`}>{r.label}</span>
+                                                <Badge tone={r.tone}>{r.label}</Badge>
                                             </td>
                                         </tr>
                                     );
                                 })}
-                                {d.channels.length === 0 && (
-                                    <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-400">No channels yet. <Link href="/channels" className="text-violet-300 hover:underline">Add one</Link></td></tr>
-                                )}
                             </tbody>
                         </table>
                     </div>
+                    )}
                 </>
             )}
         </div>

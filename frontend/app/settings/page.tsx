@@ -1,21 +1,28 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
+import { useState, useEffect, useCallback } from "react";
+import { Check } from "lucide-react";
 import { getSettings, saveSettings, getCaptionStyles } from "@/lib/api";
 import { Settings, CaptionStyle } from "@/lib/types";
+import { PageHeader, ErrorBanner, Tabs, Skeleton, btnPrimary, inputCls, card, useToast } from "@/components/library/ui";
 
 const WHISPER_OPTIONS = [
     { value: "base", label: "Base (Fast)", desc: "Lowest latency" },
     { value: "small", label: "Small (Balanced)", desc: "Optimal performance" },
     { value: "medium", label: "Medium (Accurate)", desc: "Highest precision" },
 ] as const;
+const PROVIDERS: { id: Settings["llm_provider"]; label: string }[] = [
+    { id: "openai", label: "OpenAI" }, { id: "anthropic", label: "Anthropic" }, { id: "gemini", label: "Gemini" }, { id: "ollama", label: "Ollama" },
+];
+const FALLBACK_STYLES = [{ key: "none", label: "No Captions" }, { key: "dynamic", label: "Dynamic" }, { key: "outline", label: "Outline" }, { key: "classic", label: "Classic" }];
+const picked = (on: boolean) => on ? "ring-2 ring-violet-400 bg-violet-500/10" : "ring-1 ring-white/10 bg-white/[0.03] hover:ring-white/20";
 
 export default function SettingsPage() {
-    const [loading, setLoading] = useState(true);
+    const [loaded, setLoaded] = useState(false);
+    const [loadError, setLoadError] = useState("");
     const [saving, setSaving] = useState(false);
-    const [savedStatus, setSavedStatus] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const toast = useToast();
 
     const [provider, setProvider] = useState<Settings["llm_provider"]>("openai");
     const [model, setModel] = useState("gpt-4o");
@@ -26,7 +33,9 @@ export default function SettingsPage() {
     const [hasApiKey, setHasApiKey] = useState(false);
     const [editingKey, setEditingKey] = useState(false);
 
-    useEffect(() => {
+    // If the settings can't be read the form stays hidden: saving it would overwrite the real settings with these defaults.
+    const load = useCallback(() => {
+        setLoadError("");
         Promise.all([getSettings(), getCaptionStyles()])
             .then(([data, styles]) => {
                 setProvider(data.llm_provider);
@@ -35,10 +44,11 @@ export default function SettingsPage() {
                 setCaptionStyle(data.caption_style || "none");
                 setHasApiKey(data.has_api_key);
                 setCaptionStylesList(styles);
+                setLoaded(true);
             })
-            .catch(() => setError("Failed to load settings."))
-            .finally(() => setLoading(false));
+            .catch((e) => setLoadError(`Couldn't load settings: ${(e as Error).message}`));
     }, []);
+    useEffect(() => { load(); }, [load]);
 
     const handleProviderChange = (p: Settings["llm_provider"]) => {
         setProvider(p);
@@ -52,7 +62,6 @@ export default function SettingsPage() {
         e.preventDefault();
         setSaving(true);
         setError(null);
-        setSavedStatus(null);
         try {
             const payload: Partial<Settings> & { llm_api_key?: string } = {
                 llm_provider: provider,
@@ -60,199 +69,108 @@ export default function SettingsPage() {
                 whisper_model: whisperModel,
                 caption_style: captionStyle,
             };
-            if (editingKey || (!hasApiKey && apiKey)) payload.llm_api_key = apiKey;
+            const key = apiKey.trim();
+            if (key) payload.llm_api_key = key; // an empty field never clears a saved key
             await saveSettings(payload);
-            setSavedStatus("Settings saved!");
-            setHasApiKey(true);
+            if (key) setHasApiKey(true);
             setEditingKey(false);
             setApiKey("");
-            setTimeout(() => setSavedStatus(null), 3000);
-        } catch {
-            setError("Failed to save settings.");
+            toast({ message: key ? "Settings and API key saved." : "Settings saved." });
+        } catch (e) {
+            setError(`Couldn't save settings: ${(e as Error).message}`);
         } finally {
             setSaving(false);
         }
     };
 
     return (
-        <div className="flex h-[calc(100vh-65px)] overflow-hidden">
-            {/* Main Content */}
-            <main className="flex-1 flex flex-col overflow-y-auto custom-scrollbar">
-                <header className="sticky top-0 z-10 flex items-center gap-4 px-10 py-5 border-b border-white/5 glass-dark">
-                    <Link href="/" className="flex h-9 w-9 items-center justify-center rounded-xl glass glass-hover transition-all text-slate-400 hover:text-white">
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
-                    </Link>
-                    <h1 className="text-xl font-bold text-slate-100">Settings</h1>
-                </header>
+        <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
+            <PageHeader title="Settings" subtitle="Defaults for new projects: the AI that finds moments, transcription, and captions." />
+            {loadError && <ErrorBanner message={loadError} onRetry={load} />}
 
-                {loading ? (
-                    <div className="flex-1 flex items-center justify-center">
-                        <div className="flex flex-col items-center gap-3">
-                            <div className="h-8 w-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                            <p className="text-slate-400 text-sm">Loading settings…</p>
-                        </div>
-                    </div>
-                ) : (
-                    <form onSubmit={handleSave} className="max-w-2xl mx-auto w-full p-10 space-y-12">
-
-                        {/* LLM Provider */}
-                        <section className="space-y-6">
-                            <h2 className="text-lg font-bold text-slate-100">LLM Provider</h2>
+            {!loaded ? (
+                !loadError && <div role="status" aria-label="Loading settings" className="space-y-4"><Skeleton className="h-40" /><Skeleton className="h-28" /><Skeleton className="h-32" /></div>
+            ) : (
+                <form onSubmit={handleSave} className="space-y-6">
+                    <section className={`${card} space-y-5 p-6`}>
+                        <h2 className="text-lg font-semibold text-white">AI provider</h2>
+                        <Tabs label="AI provider" value={provider} onChange={handleProviderChange} items={PROVIDERS} />
+                        {provider !== "ollama" && (
                             <div>
-                                <div className="flex p-1 bg-slate-900/50 rounded-xl gap-1 mb-6">
-                                    {(["openai", "anthropic", "gemini", "ollama"] as const).map(p => (
-                                        <button
-                                            key={p}
-                                            type="button"
-                                            onClick={() => handleProviderChange(p)}
-                                            className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all capitalize ${
-                                                provider === p ? "bg-primary text-white" : "text-slate-400 hover:text-slate-100"
-                                            }`}
-                                        >
-                                            {p === "openai" ? "OpenAI" : p === "anthropic" ? "Anthropic" : p === "gemini" ? "Gemini" : "Ollama"}
-                                        </button>
-                                    ))}
-                                </div>
-                                <div className="space-y-4">
-                                    {provider !== "ollama" && (
-                                        <div>
-                                            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">API Key</label>
-                                            {hasApiKey && !editingKey ? (
-                                                <div className="flex items-center justify-between p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                                                    <div className="flex items-center gap-2 text-sm">
-                                                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg>
-                                                        API key saved
-                                                    </div>
-                                                    <button type="button" onClick={() => setEditingKey(true)} className="text-xs font-bold hover:underline">Change</button>
-                                                </div>
-                                            ) : (
-                                                <div className="space-y-2">
-                                                    <input
-                                                        type="password"
-                                                        value={apiKey}
-                                                        onChange={e => setApiKey(e.target.value)}
-                                                        placeholder={provider === "openai" ? "sk-••••••••••••••••" : provider === "anthropic" ? "sk-ant-••••••••" : "AIza••••••••"}
-                                                        className="w-full bg-slate-900/50 border border-slate-800 rounded-xl px-4 py-3 text-slate-100 focus:border-primary focus:outline-none transition-all text-sm"
-                                                    />
-                                                    <div className="flex items-center justify-between">
-                                                        <a href={provider === "openai" ? "https://platform.openai.com" : provider === "anthropic" ? "https://console.anthropic.com" : "https://aistudio.google.com"} target="_blank" rel="noreferrer" className="text-xs font-bold text-primary hover:underline">
-                                                            Get API key →
-                                                        </a>
-                                                        {editingKey && (
-                                                            <button type="button" onClick={() => { setEditingKey(false); setApiKey(""); }} className="text-xs text-slate-500 hover:text-white transition-colors">Cancel</button>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Model Name</label>
-                                        <input
-                                            value={model}
-                                            onChange={e => setModel(e.target.value)}
-                                            className="w-full bg-slate-900/50 border border-slate-800 rounded-xl px-4 py-3 text-slate-100 focus:border-primary focus:outline-none transition-all text-sm"
-                                            placeholder="gpt-4o-mini"
-                                        />
-                                        {provider === "ollama" && (
-                                            <p className="mt-2 text-xs text-blue-400 bg-blue-500/10 p-2 rounded-lg border border-blue-500/20">
-                                                Make sure Ollama is running on localhost:11434
-                                            </p>
-                                        )}
+                                <label htmlFor="api-key" className="mb-2 block text-xs font-semibold text-slate-400">API key</label>
+                                {hasApiKey && !editingKey ? (
+                                    <div className="flex items-center justify-between rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300 ring-1 ring-inset ring-emerald-400/20">
+                                        <span className="flex items-center gap-2"><Check className="h-4 w-4" /> API key saved</span>
+                                        <button type="button" onClick={() => setEditingKey(true)} className="rounded-md px-2 py-1 text-xs font-semibold hover:bg-white/5">Change</button>
                                     </div>
-                                </div>
-                            </div>
-                        </section>
-
-                        {/* Whisper Model */}
-                        <section className="space-y-4">
-                            <h2 className="text-lg font-bold text-slate-100">Whisper Model</h2>
-                            <div className="grid grid-cols-3 gap-4">
-                                {WHISPER_OPTIONS.map(opt => (
-                                    <button
-                                        key={opt.value}
-                                        type="button"
-                                        onClick={() => setWhisperModel(opt.value)}
-                                        className={`p-4 rounded-xl text-left border transition-all ${
-                                            whisperModel === opt.value
-                                                ? "border-[var(--success)] bg-[var(--success)]/5"
-                                                : "border-slate-800 bg-slate-900/30 hover:border-slate-700"
-                                        }`}
-                                    >
-                                        <p className="font-bold text-slate-100 text-sm">{opt.label}</p>
-                                        <p className="text-xs text-slate-500 mt-1">{opt.desc}</p>
-                                    </button>
-                                ))}
-                            </div>
-                        </section>
-
-                        {/* Caption Style */}
-                        <section className="space-y-4">
-                            <h2 className="text-lg font-bold text-slate-100">Caption Style</h2>
-                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                {captionStylesList.length > 0 ? captionStylesList.map(style => (
-                                    <button
-                                        key={style.key}
-                                        type="button"
-                                        onClick={() => setCaptionStyle(style.key)}
-                                        className={`space-y-2 group transition-all`}
-                                    >
-                                        <div className={`aspect-video rounded-xl flex items-center justify-center border-2 transition-all ${
-                                            captionStyle === style.key ? "border-[var(--success)] bg-[var(--success)]/5" : "border-slate-800 bg-slate-900/50"
-                                        }`}
-                                            style={{ backgroundColor: style.preview_colors.background || undefined }}>
-                                            {style.key === "none" ? (
-                                                <span className="text-slate-600 font-bold line-through text-sm">THE QUICK</span>
-                                            ) : style.animation === "one_word" ? (
-                                                <span className="font-black uppercase" style={{ color: style.preview_colors.text || "#fff" }}>QUICK</span>
-                                            ) : style.animation === "highlight" ? (
-                                                <span className="font-bold uppercase text-sm" style={{ color: style.preview_colors.highlight || "#fff" }}>THE QUICK</span>
-                                            ) : (
-                                                <span className="font-bold uppercase text-sm" style={{ color: style.preview_colors.text || "#fff" }}>THE QUICK</span>
-                                            )}
+                                ) : (
+                                    <div className="space-y-2">
+                                        <input id="api-key" type="password" autoComplete="off" value={apiKey} onChange={e => setApiKey(e.target.value)}
+                                            placeholder={provider === "openai" ? "sk-••••••••••••••••" : provider === "anthropic" ? "sk-ant-••••••••" : "AIza••••••••"} className={inputCls} />
+                                        <div className="flex items-center justify-between">
+                                            <a href={provider === "openai" ? "https://platform.openai.com" : provider === "anthropic" ? "https://console.anthropic.com" : "https://aistudio.google.com"} target="_blank" rel="noreferrer" className="text-xs font-semibold text-violet-300 hover:underline">
+                                                Get an API key →
+                                            </a>
+                                            {editingKey && <button type="button" onClick={() => { setEditingKey(false); setApiKey(""); }} className="text-xs text-slate-400 hover:text-white">Keep the saved key</button>}
                                         </div>
-                                        <p className={`text-center text-xs font-bold ${captionStyle === style.key ? "text-[var(--success)]" : "text-slate-500"}`}>
-                                            {style.name}
-                                        </p>
-                                    </button>
-                                )) : (
-                                    [
-                                        { key: "none", label: "No Captions" },
-                                        { key: "dynamic", label: "Dynamic" },
-                                        { key: "outline", label: "Outline" },
-                                        { key: "classic", label: "Classic" },
-                                    ].map(s => (
-                                        <button key={s.key} type="button" onClick={() => setCaptionStyle(s.key)}
-                                            className={`space-y-2`}>
-                                            <div className={`aspect-video rounded-xl flex items-center justify-center border-2 bg-slate-900/50 ${captionStyle === s.key ? "border-[var(--success)]" : "border-slate-800"}`}>
-                                                <span className={`font-bold text-sm ${captionStyle === s.key ? "text-[var(--success)]" : "text-slate-600"}`}>THE QUICK</span>
-                                            </div>
-                                            <p className={`text-center text-xs font-bold ${captionStyle === s.key ? "text-[var(--success)]" : "text-slate-500"}`}>{s.label}</p>
-                                        </button>
-                                    ))
+                                    </div>
                                 )}
                             </div>
-                        </section>
-
-                        {error && (
-                            <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400">
-                                <svg className="h-4 w-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                {error}
-                            </div>
                         )}
-
-                        <div className="pb-4">
-                            <button
-                                type="submit"
-                                disabled={saving}
-                                className="w-full bg-primary hover:bg-primary/90 text-white py-4 rounded-xl font-bold transition-all glow-primary text-base disabled:opacity-50"
-                            >
-                                {saving ? "Saving…" : savedStatus ? "✓ " + savedStatus : "Save Settings"}
-                            </button>
+                        <div>
+                            <label htmlFor="model-name" className="mb-2 block text-xs font-semibold text-slate-400">Model</label>
+                            <input id="model-name" value={model} onChange={e => setModel(e.target.value)} className={inputCls} placeholder="gpt-4o-mini" />
+                            {provider === "ollama" && <p className="mt-2 text-xs text-sky-300">Make sure Ollama is running on localhost:11434.</p>}
                         </div>
-                    </form>
-                )}
-            </main>
+                    </section>
+
+                    <section className={`${card} space-y-4 p-6`}>
+                        <h2 className="text-lg font-semibold text-white">Transcription (Whisper)</h2>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            {WHISPER_OPTIONS.map(opt => (
+                                <button key={opt.value} type="button" aria-pressed={whisperModel === opt.value} onClick={() => setWhisperModel(opt.value)}
+                                    className={`rounded-xl p-4 text-left transition ${picked(whisperModel === opt.value)}`}>
+                                    <p className="text-sm font-semibold text-white">{opt.label}</p>
+                                    <p className="mt-1 text-xs text-slate-400">{opt.desc}</p>
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+
+                    <section className={`${card} space-y-4 p-6`}>
+                        <h2 className="text-lg font-semibold text-white">Caption style</h2>
+                        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                            {captionStylesList.length > 0 ? captionStylesList.map(style => (
+                                <button key={style.key} type="button" aria-pressed={captionStyle === style.key} onClick={() => setCaptionStyle(style.key)} className="space-y-2 text-left">
+                                    <div className={`flex aspect-video items-center justify-center rounded-xl transition ${picked(captionStyle === style.key)}`}
+                                        style={{ backgroundColor: style.preview_colors.background || undefined }}>
+                                        {style.key === "none" ? (
+                                            <span className="text-sm font-bold text-slate-600 line-through">THE QUICK</span>
+                                        ) : style.animation === "one_word" ? (
+                                            <span className="font-black uppercase" style={{ color: style.preview_colors.text || "#fff" }}>QUICK</span>
+                                        ) : style.animation === "highlight" ? (
+                                            <span className="text-sm font-bold uppercase" style={{ color: style.preview_colors.highlight || "#fff" }}>THE QUICK</span>
+                                        ) : (
+                                            <span className="text-sm font-bold uppercase" style={{ color: style.preview_colors.text || "#fff" }}>THE QUICK</span>
+                                        )}
+                                    </div>
+                                    <p className={`text-center text-xs font-semibold ${captionStyle === style.key ? "text-violet-300" : "text-slate-400"}`}>{style.name}</p>
+                                </button>
+                            )) : FALLBACK_STYLES.map(s => (
+                                <button key={s.key} type="button" aria-pressed={captionStyle === s.key} onClick={() => setCaptionStyle(s.key)} className="space-y-2">
+                                    <div className={`flex aspect-video items-center justify-center rounded-xl ${picked(captionStyle === s.key)}`}>
+                                        <span className={`text-sm font-bold ${captionStyle === s.key ? "text-violet-300" : "text-slate-600"}`}>THE QUICK</span>
+                                    </div>
+                                    <p className={`text-center text-xs font-semibold ${captionStyle === s.key ? "text-violet-300" : "text-slate-400"}`}>{s.label}</p>
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+
+                    {error && <p role="alert" className="rounded-xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-inset ring-rose-400/30">{error}</p>}
+                    <button type="submit" disabled={saving} className={`${btnPrimary} w-full !py-3`}>{saving ? "Saving…" : "Save settings"}</button>
+                </form>
+            )}
         </div>
     );
 }

@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, ExternalLink, RefreshCw } from "lucide-react";
-import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, useReelPreview } from "@/components/library/ui";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { ArrowUpRight, ExternalLink, RefreshCw, Telescope } from "lucide-react";
+import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, Tabs, PlatformBadge, EmptyState, Loading, useToast, useReelPreview } from "@/components/library/ui";
+import { useUrlState } from "@/lib/useUrlState";
 import { ChannelResearch, ChannelTrends, LaunchItem, ReelItem, ResearchChannel, TrendVideo, getResearch, listResearch, listTrends, queueTrend, refreshTrends, setTrendKeywords } from "@/lib/trends";
 
 const n = (x: number) => (x >= 1e6 ? `${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `${Math.round(x / 1e3)}K` : String(x));
 
-function Videos({ title, items, metric, onQueue }: { title: string; items: TrendVideo[]; metric: (v: TrendVideo) => string; onQueue: (v: TrendVideo) => void }) {
+function Videos({ title, items, metric, onQueue, queueing }: { title: string; items: TrendVideo[]; metric: (v: TrendVideo) => string; onQueue: (v: TrendVideo) => void; queueing: string }) {
     const { preview, dialog } = useReelPreview();
     if (!items.length) return null;
     return (
@@ -20,7 +21,8 @@ function Videos({ title, items, metric, onQueue }: { title: string; items: Trend
                         <span className="w-24 flex-none font-mono text-xs text-emerald-300">{metric(v)}</span>
                         <a href={v.url} target="_blank" rel="noreferrer" onClick={preview(v.url)} title="Play it here (Cmd-click opens YouTube)" className="min-w-0 flex-1 truncate text-slate-200 hover:text-white">{v.title}
                             <span className="ml-2 text-xs text-slate-500">{v.channel} · {n(v.views)} views</span><ExternalLink className="ml-1 inline h-3 w-3 text-slate-500" /></a>
-                        {v.tracked_channel_id && !v.live_now && <button onClick={() => onQueue(v)} className={`${btnGhost} !py-1 text-xs`}>Cut petals</button>}
+                        {v.tracked_channel_id && !v.live_now && <button onClick={() => onQueue(v)} disabled={!!queueing} aria-busy={queueing === v.id}
+                            className={`${btnGhost} !py-1 text-xs disabled:opacity-40`}>{queueing === v.id ? "Queueing…" : "Cut petals"}</button>}
                     </li>
                 ))}
             </ul>
@@ -37,28 +39,6 @@ const count = (s: string | null) => {
     return m ? parseFloat(m[1]) * (UNIT[m[2].toUpperCase()] ?? 1) : null;
 };
 type Section = "launch" | "hook" | "meme" | "youtube";
-
-// Left/Right move between a tablist's tabs and focus the new one (only the selected tab is in the Tab order)
-function arrowKeys<T extends string>(items: T[], cur: T, set: (t: T) => void, id: (t: T) => string) {
-    return (e: React.KeyboardEvent) => {
-        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-        if (!step || items.length < 2) return;
-        const next = items[(items.indexOf(cur) + step + items.length) % items.length];
-        set(next);
-        document.getElementById(id(next))?.focus();
-    };
-}
-const ErrorRow = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
-    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-200 ring-1 ring-inset ring-amber-400/20">
-        <span className="min-w-0 flex-1">{message}</span>
-        <button onClick={onRetry} className={`${btnGhost} !py-1 text-xs`}>Retry</button>
-    </div>
-);
-const Loading = ({ label }: { label: string }) => (
-    <ul aria-busy="true" aria-label={label} className="flex flex-col gap-2">
-        {[0, 1, 2].map((i) => <li key={i} className="h-16 animate-pulse rounded-xl bg-white/[0.04] motion-reduce:animate-none" />)}
-    </ul>
-);
 
 // Credibility labels. A lead must never read as verified: only `update.mjs --stage` moves a launch along.
 const STAGE = {
@@ -165,11 +145,11 @@ function Reels({ kind, items, lib, name }: { kind: "hook" | "meme"; items: ReelI
 }
 
 // One upload channel's YouTube niche trends: keywords, refresh, and the lists.
-function YouTube({ d, busy, onRefresh, onQueue, onError, reload }: { d: ChannelTrends; busy: boolean; onRefresh: () => void; onQueue: (v: TrendVideo) => void; onError: (m: string) => void; reload: () => void }) {
+function YouTube({ d, busy, queueing, onRefresh, onQueue, onError, reload }: { d: ChannelTrends; busy: boolean; queueing: string; onRefresh: () => void; onQueue: (v: TrendVideo) => void; onError: (m: string) => void; reload: () => void }) {
     return (
         <div className="flex flex-col gap-5">
             <div className="flex flex-wrap items-center gap-3">
-                <h3 className="text-sm font-semibold text-white">{d.name} <span className="text-xs font-normal text-slate-500">{d.platform}</span></h3>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">{d.name} <PlatformBadge platform={d.platform} /></h3>
                 <input key={d.keywords} defaultValue={d.keywords} placeholder="niche keywords, e.g. GTA 6, Kai Cenat" aria-label={`Niche keywords for ${d.name}`}
                     onBlur={async (e) => { if (e.target.value !== d.keywords) { try { await setTrendKeywords(d.destination_id, e.target.value); reload(); } catch (err) { onError((err as Error).message); } } }}
                     onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} className={`${inputCls} !w-80 text-sm`} />
@@ -179,9 +159,9 @@ function YouTube({ d, busy, onRefresh, onQueue, onError, reload }: { d: ChannelT
             {d.results ? (
                 <>
                     <p className="text-xs text-slate-500">Updated {d.results.fetched_at}{d.results.notes.map((x) => <span key={x} className="ml-2 text-amber-300">· {x}</span>)}</p>
-                    <Videos title="Live now" items={d.results.live} metric={(v) => `${n(v.viewers)} watching`} onQueue={onQueue} />
-                    <Videos title="Taking off (trending, gaming)" items={d.results.taking_off} metric={(v) => `${n(v.views_per_h)}/h`} onQueue={onQueue} />
-                    <Videos title="Shorts beating their channel (7 days)" items={d.results.formats} metric={(v) => `${v.outlier}× avg`} onQueue={onQueue} />
+                    <Videos title="Live now" items={d.results.live} metric={(v) => `${n(v.viewers)} watching`} onQueue={onQueue} queueing={queueing} />
+                    <Videos title="Taking off (trending, gaming)" items={d.results.taking_off} metric={(v) => `${n(v.views_per_h)}/h`} onQueue={onQueue} queueing={queueing} />
+                    <Videos title="Shorts beating their channel (7 days)" items={d.results.formats} metric={(v) => `${v.outlier}× avg`} onQueue={onQueue} queueing={queueing} />
                     {!!d.results.hashtags.length && <section>
                         <h3 className="mb-2 text-sm font-semibold text-white">Hashtags on those Shorts</h3>
                         <p className="flex flex-wrap gap-2">{d.results.hashtags.map((h) => <span key={h.tag} className="rounded-lg bg-white/[0.05] px-2 py-1 font-mono text-xs text-slate-200" title={`weight ${h.score}`}>{h.tag}</span>)}</p>
@@ -201,7 +181,7 @@ function ChannelPanel({ ch, yt, youtube }: { ch: ResearchChannel; yt: ChannelTre
     const load = useCallback(() => ch.channel ? getResearch(ch.channel).then(setRes, (e) => setError((e as Error).message)) : undefined, [ch.channel]);
     useEffect(() => { if (has) load(); }, [has, load]);
 
-    if (error) return <ErrorRow message={error} onRetry={() => { setError(""); load(); }} />;
+    if (error) return <ErrorBanner message={error} onRetry={() => { setError(""); load(); }} />;
     if (has && !res) return <Loading label={`Loading ${ch.name}'s research`} />;
     const items = res?.items ?? [];
     const launches = items.filter((i): i is LaunchItem => i.type === "launch");
@@ -213,7 +193,6 @@ function ChannelPanel({ ch, yt, youtube }: { ch: ResearchChannel; yt: ChannelTre
         ["meme", trendsLib ? `${trendsLib.labels.memes} · memes` : "Memes", trendsLib ? reels("meme").length : null],
         ["youtube", "YouTube niche", yt.length || null],
     ];
-    const ids = sections.map(([s]) => s);
     const meta = section === "launch" && res?.libraries.launches
         ? `Tracker updated ${res.libraries.launches.updated} · ${res.libraries.launches.last_run.candidates} candidates · keeps the newest ${res.libraries.launches.keep}, up to ${res.libraries.launches.max_age_days} days`
         : (section === "hook" || section === "meme") && trendsLib ? `Scout updated ${trendsLib.updated} · ${trendsLib.last_run.reels_viewed} reels browsed` : "";
@@ -221,18 +200,11 @@ function ChannelPanel({ ch, yt, youtube }: { ch: ResearchChannel; yt: ChannelTre
     return (
         <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <div role="tablist" aria-label={`${ch.name}: research sections`} className="inline-flex flex-wrap gap-1 rounded-lg bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.06]"
-                    onKeyDown={arrowKeys(ids, section, setSection, (s) => `res-sec-${s}`)}>
-                    {sections.map(([s, label, num]) => (
-                        <button key={s} id={`res-sec-${s}`} role="tab" aria-selected={section === s} aria-controls="res-sec-panel" tabIndex={section === s ? 0 : -1} onClick={() => setSection(s)}
-                            className={`rounded-md px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 ${section === s ? "bg-white/10 text-white" : "text-slate-400 hover:text-slate-200 active:bg-white/5"}`}>
-                            {label} {num !== null && <span className="font-normal text-slate-500">{num}</span>}
-                        </button>
-                    ))}
-                </div>
+                <Tabs pills label={`${ch.name}: research sections`} value={section} onChange={setSection}
+                    items={sections.map(([id, label, num]) => ({ id, label, count: num ?? undefined }))} />
                 {meta && <span className="text-xs text-slate-500">{meta}</span>}
             </div>
-            <div id="res-sec-panel" role="tabpanel" aria-labelledby={`res-sec-${section}`} className="flex flex-col gap-3">
+            <div role="tabpanel" aria-label={sections.find(([s]) => s === section)?.[1]} className="flex flex-col gap-3">
                 {section === "launch" && (res?.libraries.launches ? <Launches items={launches} name={ch.name} />
                     : <Empty>No launch library for {ch.name} yet. Launches show up here once a launch tracker runs for this channel.</Empty>)}
                 {(section === "hook" || section === "meme") && (trendsLib ? <Reels key={section} kind={section} items={reels(section)} lib={trendsLib} name={ch.name} />
@@ -246,13 +218,14 @@ function ChannelPanel({ ch, yt, youtube }: { ch: ResearchChannel; yt: ChannelTre
 
 const tabId = (c: ResearchChannel) => c.channel ?? `dest-${c.destination_ids[0]}`;
 
-export default function ResearchPage() {
+function ResearchPage() {
+    const toast = useToast();
     const [channels, setChannels] = useState<ResearchChannel[] | null>(null);
     const [rows, setRows] = useState<ChannelTrends[]>([]);
     const [error, setError] = useState("");
-    const [notice, setNotice] = useState("");
     const [busy, setBusy] = useState("");
-    const [picked, setPicked] = useState("");
+    const [queueing, setQueueing] = useState("");
+    const [picked, setPicked] = useUrlState<string>("channel", "", (channels ?? []).map(tabId));
     const load = useCallback(async () => {
         try { const [c, t] = await Promise.all([listResearch(), listTrends()]); setChannels(c); setRows(t); setError(""); } catch (e) { setError((e as Error).message); }
     }, []);
@@ -260,13 +233,15 @@ export default function ResearchPage() {
 
     const refresh = async (id: string) => {
         setBusy(id);
-        try { await refreshTrends(id); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+        try { await refreshTrends(id); await load(); } catch (e) { toast({ tone: "error", message: `Couldn't refresh: ${(e as Error).message}` }); } finally { setBusy(""); }
     };
     const queue = async (v: TrendVideo) => {
+        setQueueing(v.id);
         try {
             const r = await queueTrend(v.id);
-            setNotice(r.queued.length ? `Queued "${v.title}" for cutting (${r.queued.join(", ")}). Petals still need your approval.` : `"${v.title}" is already queued or doesn't match this creator's title filters.`);
-        } catch (e) { setError((e as Error).message); }
+            toast({ message: r.queued.length ? `Queued "${v.title}" for cutting (${r.queued.join(", ")}). Petals still need your approval.`
+                : `"${v.title}" is already queued or doesn't match this creator's title filters.` });
+        } catch (e) { toast({ tone: "error", message: `Couldn't queue "${v.title}": ${(e as Error).message}` }); } finally { setQueueing(""); }
     };
     const cur = channels?.find((c) => tabId(c) === picked) ?? channels?.find((c) => c.launches || c.trends) ?? channels?.[0];
 
@@ -274,25 +249,22 @@ export default function ResearchPage() {
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
             <PageHeader title="Research" subtitle="Everything gathered for each channel: launches with how far each claim is verified, Instagram hooks and memes as format references, and YouTube niche trends. Read-only here; pipelines read the same index at /api/research." />
             {error && <ErrorBanner message={error} onRetry={load} />}
-            {notice && <p role="status" className="mb-3 rounded-xl bg-emerald-500/10 px-4 py-2 text-sm text-emerald-200 ring-1 ring-inset ring-emerald-400/20">{notice}</p>}
-            <div className={`${card} flex flex-col gap-4 p-5`}>
-                {!channels ? (error ? null : <Loading label="Loading research" />)
-                    : !cur ? <Empty>No research yet. Each channel shows up here after its launch tracker or Instagram scout first runs.</Empty>
-                    : <>
-                        <div role="tablist" aria-label="Channel" className="flex flex-wrap gap-2" onKeyDown={arrowKeys(channels.map(tabId), tabId(cur), setPicked, (s) => `res-ch-${s}`)}>
-                            {channels.map((c) => (
-                                <button key={tabId(c)} id={`res-ch-${tabId(c)}`} role="tab" aria-selected={cur === c} aria-controls="res-ch-panel" tabIndex={cur === c ? 0 : -1} onClick={() => setPicked(tabId(c))}
-                                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 ${cur === c ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 active:bg-white/10"}`}>
-                                    {c.name}{!c.launches && !c.trends && <span className="ml-1.5 font-normal text-slate-500">· YouTube only</span>}
-                                </button>
-                            ))}
-                        </div>
-                        <div id="res-ch-panel" role="tabpanel" aria-labelledby={`res-ch-${tabId(cur)}`}>
-                            <ChannelPanel key={tabId(cur)} ch={cur} yt={rows.filter((d) => cur.destination_ids.includes(d.destination_id))}
-                                youtube={(d) => <YouTube d={d} busy={busy === d.destination_id} onRefresh={() => refresh(d.destination_id)} onQueue={queue} onError={setError} reload={load} />} />
-                        </div>
-                    </>}
-            </div>
+            {!channels ? !error && <Loading label="Loading research" />
+                : !cur ? <EmptyState icon={Telescope} title="No research yet">Each channel shows up here after its launch tracker or Instagram scout first runs.</EmptyState>
+                : <>
+                    <Tabs label="Channel" value={tabId(cur)} onChange={setPicked} className="mb-4"
+                        items={channels.map((c) => ({ id: tabId(c), label: <>{c.name}{!c.launches && !c.trends && <span className="ml-1.5 font-normal text-slate-500">· YouTube only</span>}</> }))} />
+                    <div role="tabpanel" aria-label={cur.name} className={`${card} p-5`}>
+                        <ChannelPanel key={tabId(cur)} ch={cur} yt={rows.filter((d) => cur.destination_ids.includes(d.destination_id))}
+                            youtube={(d) => <YouTube d={d} busy={busy === d.destination_id} queueing={queueing} onRefresh={() => refresh(d.destination_id)} onQueue={queue}
+                                onError={(m) => toast({ tone: "error", message: m })} reload={load} />} />
+                    </div>
+                </>}
         </div>
     );
+}
+
+// useSearchParams (the channel tab) needs a Suspense boundary for the production build
+export default function ResearchRoute() {
+    return <Suspense fallback={null}><ResearchPage /></Suspense>;
 }
