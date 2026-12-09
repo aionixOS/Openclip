@@ -134,6 +134,22 @@ for path in ("/api/v1/originals", "/api/v1/destinations", "/api/v1/stats"):  # r
     assert security.POLICY.get(("GET", path)) == security.UI_MCP_CS, path
     for p in ("ui", "mcp", "creative-studio"):
         assert client.get(path, headers=bearer(p)).status_code == 200, (path, p)
+import instagram  # noqa: E402
+asyncio.run(instagram.init_schema())  # Instagram's music library, read from the table only (no Graph call)
+assert security.POLICY.get(("GET", "/api/v1/music")) == security.UI_MCP_CS
+ig = asyncio.run(library.api_create_destination(library.DestinationIn(name="IG", platform="instagram")))
+asyncio.run(library._exec("INSERT INTO ig_audio (audio_id, title, artist, duration_ms, link, destination_id, trending_rank, first_seen, last_seen) "
+                          "VALUES ('a1', 'T', 'A', 1000, 'https://instagram.com/x', ?, 1, '2026-12-09', '2026-12-09')", (ig["id"],)))
+for p in ("ui", "mcp", "creative-studio"):
+    r = client.get("/api/v1/music", params={"destination": ig["id"]}, headers=bearer(p))
+    assert r.status_code == 200 and r.json() == [{"audio_id": "a1", "title": "T", "artist": "A", "duration_ms": 1000,
+                                                  "trending_rank": 1, "last_seen": "2026-12-09"}], (p, r.text)
+assert client.get("/api/v1/music", headers=bearer("mcp")).status_code == 400
+assert client.get("/api/v1/music", params={"destination": "nope"}, headers=bearer("mcp")).status_code == 400
+for method in ("POST", "PUT", "PATCH", "DELETE"):
+    assert client.request(method, "/api/v1/music", json={}, headers=bearer("mcp")).status_code == 405, method
+asyncio.run(library._exec("DELETE FROM ig_audio"))  # later checks take the first destination row; keep it the YouTube one
+asyncio.run(library._exec("DELETE FROM destinations WHERE id = ?", (ig["id"],)))
 for path in ("/api/v1/petals", "/api/v1/petals/{clip_id}"):  # Creative Studio picks petals; the agent can't
     assert security.POLICY.get(("GET", path)) == security.UI_CS, path
     for method in ("POST", "PUT", "PATCH", "DELETE"):
