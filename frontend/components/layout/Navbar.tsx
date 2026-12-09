@@ -51,7 +51,7 @@ export function Navbar() {
         ));
 
     return (
-        <header className="sticky top-0 z-50 w-full glass-dark px-4 sm:px-6 lg:px-20 py-4">
+        <header className="sticky top-0 z-50 w-full border-b border-white/[0.08] bg-black/90 backdrop-blur-xl px-4 sm:px-6 lg:px-20 py-4">
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
                 <div className="flex items-center gap-8">
                     <Link href="/" className="flex items-center gap-3">
