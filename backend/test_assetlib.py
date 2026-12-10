@@ -24,6 +24,9 @@ for p in packs.values():  # the archives on disk are the ones whose hash was rec
     for f in p.get("files", []):
         assert hashlib.sha256(open(os.path.join(assetlib.LIB, f["file"]), "rb").read()).hexdigest() == f["sha256"], f["file"]
 assert not [a for a in items if any(w in a["id"] for w in ("bruh", "kill-him", "kill-her", "kill-it", "war-"))]  # left out on purpose
+ui = [a for a in items if a["id"].startswith("uisfx-")]
+assert all(a["source"]["proof_page"] == "library/proof/uisfx.html" for a in ui), ui[:1]  # merged uisfx cues carry its CC0 proof
+assert len(ui) >= len(assetlib.UISFX_STYLES) * len(assetlib.UISFX_CUES), len(ui)  # every mapped style x cue group is catalogued
 
 # --- pick: situation, tone and intensity cap respected; recent assets skipped; same seed, same pick
 a = assetlib.pick("fail", ("sfx",), {"meme"}, 2, set(), "s1")

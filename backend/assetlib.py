@@ -116,6 +116,23 @@ RULES = [
     ("little-grunts", r".", "voice", ["reaction", "fail"], "grunt", "slapstick", 1, "meme", "a tiny struggle", "speech", 1.5),
 ]
 
+# uisfx: CC0 UI sounds (~/.creative-studio/sfx-lib/uisfx, proof/uisfx.html), one pack per style in _downloads/uisfx-<style>/.
+# Every style ships the same 78 cue names, so a cue rule applies to each style picked below. Cues no rule matches stay out.
+# UISFX_STYLES: style -> tone (a TONE_MOMENTS key). UISFX_CUES: filename regex -> (categories, emotion, intensity, use_when, avoid_when).
+# The subset (2026-12-11): cinematic for serious beats, three quiet styles for subtle ones; no arcade/rubber (the meme pool is full).
+UISFX_STYLES: dict = {"cinematic": "cinematic", "glass": "subtle", "minimal": "subtle", "soft": "subtle"}
+UISFX_CUES: dict = {
+    r"^success\.mp3$": (["victory", "timing"], "correct", 1, "a clean win, a task finished, a perfectly timed line", "fails, chaos"),
+    r"^(level-up|achievement)\.mp3$": (["wholesome"], "warm", 2, "a milestone, a kind or proud moment", "sarcasm, small wins"),
+    r"^unlock\.mp3$": (["surprise"], "reveal", 1, "a hidden thing opening up, an 'oh' moment", "under speech"),
+    r"^error\.mp3$": (["fail"], "wrong", 1, "a quiet 'that didn't work', a bad call", "real tragedy, slapstick"),
+    r"^(notification|mention)\.mp3$": (["reaction"], "light", 1, "a caption, sticker or comment card landing", "as the main accent of a big moment"),
+    r"^(swipe|open|snap)\.mp3$": (["transition"], "motion", 1, "a card or panel sliding in, a cut between ideas", "mid-sentence"),
+    r"^loading\.mp3$": (["suspense"], "waiting", 1, "a short wait before an answer, a build-up", "after the payoff"),
+}
+RULES += [(f"uisfx-{style}", rx, "sfx", cats, emotion, "none", inten, tone, use, avoid, 2)
+          for style, tone in UISFX_STYLES.items() for rx, (cats, emotion, inten, use, avoid) in UISFX_CUES.items()]
+
 # Noto emoji stickers (OFL glyph, motion generated here): emoji -> (categories, intensity, tone)
 STICKERS = {
     "😭": (["reaction", "fail"], 2, "meme"), "😂": (["reaction"], 2, "meme"), "💀": (["reaction", "fail"], 2, "meme"),
