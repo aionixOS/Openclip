@@ -98,6 +98,75 @@ for path in ("/api/style-library/reel-styles", "/api/style-library/reel-styles/i
     assert client.get(path).status_code == 401, path
     assert client.post(path, headers=bearer("ui"), json={}).status_code in (403, 405), path
 
+# --- post styles: style folders (style.css + meta.json) sorted by name; a sample is served by id and number, never a path
+from fastapi import HTTPException  # noqa: E402
+
+post = os.path.join(cs, "_library", "carousel-styles")
+sl.CAROUSEL_ROOT = post
+assert get("/api/style-library/post-styles").status_code == 404  # no library yet
+
+
+def put_post(rel, data):
+    path = os.path.join(post, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+put_post("neon/style.css", b"")
+put_post("neon/meta.json", json.dumps({"name": "Neon", "mood": ["night"], "topics": ["gaming"], "fonts": ["Futura"], "ai_art": "none"}).encode())
+put_post("neon/sample/slide-01.jpg", b"S1")
+put_post("neon/sample/slide-02.jpg", b"S2")
+put_post("neon/sample/contact.jpg", b"STRIP")
+put_post("neon/sample/notes.txt", b"")
+put_post("neon-hollow/style.css", b"")
+put_post("neon-hollow/meta.json", json.dumps({"name": "Neon Hollow", "extends": "neon", "mood": [], "topics": [], "fonts": [], "ai_art": "optional"}).encode())
+put_post("aurora/style.css", b"")
+put_post("aurora/meta.json", json.dumps({"name": "Aurora"}).encode())
+put_post("cssonly/style.css", b"")  # no meta.json: not a style
+put_post("Not_Slug/style.css", b"")
+put_post("Not_Slug/meta.json", b"{}")
+put_post("base.css", b"")
+put_post("render.mjs", b"")
+put_post("README.md", b"# Post styles\n")
+put_post("history.json", json.dumps({"okapi-gamer": ["neon"]}).encode())
+os.symlink(os.path.join(tmp, "secret.mp4"), os.path.join(post, "neon", "sample", "slide-03.jpg"))  # inside by name, outside by symlink
+r = get("/api/style-library/post-styles")
+assert r.status_code == 200, r.text
+d = r.json()
+assert [s["id"] for s in d["styles"]] == ["aurora", "neon", "neon-hollow"], d["styles"]
+by = {s["id"]: s for s in d["styles"]}
+assert by["neon"]["samples"] == 3 and by["neon-hollow"]["samples"] == 0 and by["neon-hollow"]["extends"] == "neon" and by["neon"]["extends"] is None
+assert by["neon-hollow"]["ai_art"] == "optional" and by["aurora"]["mood"] == [] and by["neon"]["fonts"] == ["Futura"]
+assert d["readme"] == "# Post styles\n" and d["history"] == {"okapi-gamer": ["neon"]}
+
+for n, body in (("1", b"S1"), ("02", b"S2"), ("contact", b"STRIP")):
+    r = get(f"/api/style-library/post-styles/neon/sample/{n}")
+    assert r.status_code == 200 and r.content == body and r.headers["content-type"] == "image/jpeg", (n, r.status_code)
+assert get("/api/style-library/post-styles/Not_Slug/sample/1").status_code == 400
+for n in ("0", "abc", "100", "1.5", "²"):
+    assert get(f"/api/style-library/post-styles/neon/sample/{n}").status_code == 400, n
+for sid, n in (("../x", "1"), ("neon", "../x")):  # over HTTP these never reach the route; the handler itself says 400
+    try:
+        asyncio.run(sl.api_post_sample(sid, n))
+        raise AssertionError((sid, n))
+    except HTTPException as e:
+        assert e.status_code == 400, (sid, n, e.status_code)
+for url in ("/api/style-library/post-styles/neon/sample/..%2F..%2F..%2Fsecret.mp4", "/api/style-library/post-styles/neon/sample/../../x"):
+    r = get(url)
+    assert r.status_code in (400, 403, 404) and b"SECRET" not in r.content, (url, r.status_code)
+for sid, n in (("unknown", "1"), ("cssonly", "1"), ("neon", "4"), ("neon-hollow", "contact"), ("neon", "3")):  # neon 3 is the symlink out
+    r = get(f"/api/style-library/post-styles/{sid}/sample/{n}")
+    assert r.status_code == 404 and b"SECRET" not in r.content, (sid, n, r.status_code)
+
+for path, key in (("/api/style-library/post-styles", "/api/style-library/post-styles"),
+                  ("/api/style-library/post-styles/neon/sample/1", "/api/style-library/post-styles/{style_id}/sample/{n}")):
+    assert security.POLICY[("GET", key)] == security.UI, path
+    for p in ("mcp", "creative-studio"):
+        assert get(path, p).status_code == 403, (path, p)
+    assert client.get(path).status_code == 401, path
+    assert client.post(path, headers=bearer("ui"), json={}).status_code in (403, 405), path
+
 # --- Creative Studio: unavailable, cleanly, when it isn't built, hangs, fails or answers an error; the libraries when it answers
 projects = os.path.join(tmp, "cs-projects")
 os.makedirs(os.path.join(projects, "p"))

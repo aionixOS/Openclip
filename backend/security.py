@@ -264,6 +264,8 @@ POLICY: dict[tuple[str, str], frozenset] = {
     # Library page (style_library.py): the Reel Style Library on disk and Creative Studio's template and style libraries, read-only
     ("GET", "/api/style-library/reel-styles"): UI,
     ("GET", "/api/style-library/reel-styles/{style_id}/demo"): UI,
+    ("GET", "/api/style-library/post-styles"): UI,  # the carousel style library and its sample slides
+    ("GET", "/api/style-library/post-styles/{style_id}/sample/{n}"): UI,
     ("GET", "/api/style-library/creative-studio"): UI,
     ("GET", "/api/style-library/music-accounts"): UI,
     ("POST", "/api/library/clips/{clip_id}/publications/{dest_id}/retry"): UI,

@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import { PageHeader, ErrorBanner, btnGhost, btnPrimary, card, inputCls, useReelPreview } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, MediaPreview, btnGhost, btnPrimary, card, inputCls, useReelPreview } from "@/components/library/ui";
 import { req } from "@/lib/library";
 import { getApiBaseUrl } from "@/lib/api";
 import { listenUrl } from "@/lib/originals";
@@ -23,6 +23,8 @@ interface ReelLibrary {
     updated: string; styles: ReelStyle[]; proposedStyles: { id: string; evidence: string }[]; captionPresets: { id: string; status: string }[];
     captionPreset: string | null; readme: string | null; roadmap: string | null; benchmarksChecked: string | null;
 }
+interface PostStyle { id: string; name: string; mood: string[]; topics: string[]; fonts: string[]; ai_art: "none" | "optional"; extends: string | null; samples: number }
+interface PostLibrary { readme: string | null; history: Record<string, string[]>; styles: PostStyle[] }
 interface CsTemplate { id: string; name: string; description: string; source: string; category: string; version: number; versions: number; aspect: string; durationS: number; shots: number; cameras: string[]; warnings: string[] }
 interface CsGroup { id: string; kind: string; name: string; tags: string[]; builtIn?: boolean; tokens: Record<string, unknown>; notes?: string }
 type CsLibraries = { available: false; reason: string } | {
@@ -188,6 +190,52 @@ function ReelStyles() {
             <Doc title={`Caption preset: fixed one word (${lib.captionPresets[0]?.status ?? "unknown"})`} text={lib.captionPreset} />
             <Doc title="Rules: status, rights and audio" text={lib.readme} />
             <Doc title="Demo roadmap" text={lib.roadmap} />
+        </div>
+    );
+}
+
+const sampleUrl = (id: string, n: number | "contact") => `${getApiBaseUrl()}/api/style-library/post-styles/${id}/sample/${n}`;
+
+function PostStyles() {
+    const [lib, setLib] = useState<PostLibrary | null>(null);
+    const [error, setError] = useState("");
+    const [open, setOpen] = useState<PostStyle | null>(null);
+    const load = useCallback(() => req<PostLibrary>("/api/style-library/post-styles").then((d) => { setLib(d); setError(""); }, (e) => setError((e as Error).message)), []);
+    useEffect(() => { load(); }, [load]);
+    if (error) return <ErrorBanner message={error} onRetry={load} />;
+    if (!lib) return <Loading label="Loading post styles" />;
+    const name = (id: string) => lib.styles.find((s) => s.id === id)?.name ?? id;
+    return (
+        <div className="flex flex-col gap-4">
+            <p className="text-xs text-slate-500">{lib.styles.length} carousel styles · shared by every channel; each channel rotates through them so it doesn&apos;t repeat a look.</p>
+            {lib.styles.length ? (
+                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {lib.styles.map((s) => {
+                        const users = Object.keys(lib.history).filter((c) => lib.history[c]?.includes(s.id));
+                        return (
+                            <li key={s.id}>
+                                <button onClick={() => setOpen(s)} disabled={!s.samples} title={s.samples ? "Show the sample slides" : "No samples rendered yet"}
+                                    className="flex h-full w-full flex-col gap-2 rounded-xl bg-white/[0.02] p-4 text-left ring-1 ring-inset ring-white/[0.06] transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 disabled:cursor-default disabled:hover:bg-white/[0.02]">
+                                    {s.samples
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        ? <img src={sampleUrl(s.id, "contact")} alt={`${s.name}: sample slides`} loading="lazy" className="w-full rounded-lg bg-black/30" />
+                                        : <span className="grid h-16 w-full place-items-center rounded-lg bg-white/[0.03] text-xs text-slate-500">No samples yet</span>}
+                                    <span className="flex flex-wrap items-center gap-2">
+                                        <span className="font-semibold text-white">{s.name}</span>
+                                        {s.extends && <Badge label={`extends ${name(s.extends)}`} cls={grey} />}
+                                        {s.ai_art === "optional" && <Badge label="AI art optional" title="Slides may carry an AI-generated image" cls="bg-violet-500/10 text-violet-200 ring-violet-400/30" />}
+                                    </span>
+                                    <span className="flex flex-wrap gap-1">{[...s.mood, ...s.topics].map((t, i) => <span key={`${t}-${i}`} className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-xs text-slate-300">{t}</span>)}</span>
+                                    {!!users.length && <span className="mt-auto text-xs text-slate-500">last used by {users.join(", ")}</span>}
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : <Empty>No post styles yet.</Empty>}
+            {open && <MediaPreview label={open.name} onClose={() => setOpen(null)}
+                pieces={Array.from({ length: open.samples }, (_, i) => ({ src: sampleUrl(open.id, i + 1), video: false }))} />}
+            <Doc title="About the post styles" text={lib.readme} />
         </div>
     );
 }
@@ -364,7 +412,7 @@ function Music() {
     );
 }
 
-const TABS = [["reel", "Reel styles"], ["cs", "Creative Studio"], ["music", "Music"]] as const;
+const TABS = [["reel", "Reel styles"], ["post", "Post styles"], ["cs", "Creative Studio"], ["music", "Music"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 export default function StyleLibraryPage() {
@@ -378,7 +426,7 @@ export default function StyleLibraryPage() {
     };
     return (
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-            <PageHeader title="Library" subtitle="The styles, templates and music videos are made from. Reel styles come from the shared Reel Style Library and templates and styles from Creative Studio, read-only here; music is fetched from Instagram when you browse an account." />
+            <PageHeader title="Library" subtitle="The styles, templates and music videos are made from. Reel styles come from the shared Reel Style Library, post styles from the shared carousel style library, and templates and styles from Creative Studio, read-only here; music is fetched from Instagram when you browse an account." />
             <div className={`${card} flex flex-col gap-4 p-5`}>
                 <div role="tablist" aria-label="Library" className="flex flex-wrap gap-2" onKeyDown={keys}>
                     {TABS.map(([t, label]) => (
@@ -389,7 +437,7 @@ export default function StyleLibraryPage() {
                     ))}
                 </div>
                 <div id="lib-panel" role="tabpanel" aria-labelledby={`lib-tab-${tab}`}>
-                    {tab === "reel" ? <ReelStyles /> : tab === "cs" ? <CreativeStudio /> : <Music />}
+                    {tab === "reel" ? <ReelStyles /> : tab === "post" ? <PostStyles /> : tab === "cs" ? <CreativeStudio /> : <Music />}
                 </div>
             </div>
         </div>

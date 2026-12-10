@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, Copy, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, X } from "lucide-react";
 import { STATUS_META, ClipStatus, PublicationStatus } from "@/lib/library";
 
 // The shared pieces live in components/ui; pages import everything from here.
@@ -130,4 +130,38 @@ export function useReelPreview() {
         setUrl(href);
     };
     return { preview, dialog: url ? <ReelDialog url={url} onClose={() => setUrl(null)} /> : null };
+}
+
+// Our own media (a reel, a post, a carousel's slides) full screen: one piece at a time, fitted to the window,
+// stepped with the arrows or ←/→. A modal <dialog> makes the page behind it inert; Escape and a backdrop click close it.
+export function MediaPreview({ pieces, start = 0, label, onClose }: { pieces: { src: string; video: boolean; poster?: string }[]; start?: number; label: string; onClose: () => void }) {
+    const ref = useRef<HTMLDialogElement>(null);
+    const [i, setI] = useState(start);
+    const n = pieces.length;
+    const go = (d: number) => setI((k) => (k + d + n) % n);
+    useEffect(() => { ref.current?.showModal(); }, []);
+    const p = pieces[i];
+    const nav = "absolute top-1/2 -translate-y-1/2 rounded-full bg-white/10 p-3 text-white ring-1 ring-white/15 backdrop-blur hover:bg-white/20";
+    return (
+        <dialog ref={ref} onClose={onClose} aria-label={`${label}: preview`}
+            onClick={(e) => e.target === e.currentTarget && ref.current?.close()}
+            onKeyDown={(e) => { if (n > 1 && e.key === "ArrowRight") go(1); if (n > 1 && e.key === "ArrowLeft") go(-1); }}
+            className="m-0 h-screen max-h-none w-screen max-w-none bg-black/95 p-0 text-white backdrop:bg-black/80">
+            <div onClick={(e) => e.target === e.currentTarget && ref.current?.close()} className="relative grid h-full w-full place-items-center">
+                {p.video
+                    ? <video key={p.src} src={p.src} poster={p.poster} controls autoPlay playsInline className="max-h-[92vh] max-w-[92vw] rounded-xl bg-black object-contain" />
+                    // eslint-disable-next-line @next/next/no-img-element
+                    : <img key={p.src} src={p.src} alt={`${label}, ${i + 1} of ${n}`} className="max-h-[92vh] max-w-[92vw] rounded-xl object-contain shadow-2xl" />}
+                <button onClick={() => ref.current?.close()} aria-label="Close preview" className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white ring-1 ring-white/15 hover:bg-white/20"><X className="h-5 w-5" /></button>
+                {n > 1 && <>
+                    <button onClick={() => go(-1)} aria-label="Previous" className={`${nav} left-4`}><ChevronLeft className="h-6 w-6" /></button>
+                    <button onClick={() => go(1)} aria-label="Next" className={`${nav} right-4`}><ChevronRight className="h-6 w-6" /></button>
+                    <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/60 px-4 py-2 text-sm ring-1 ring-white/10">
+                        <span aria-live="polite" className="tabular-nums text-slate-200">{i + 1} / {n}</span>
+                        <span className="flex gap-1.5">{pieces.map((_, k) => <button key={k} onClick={() => setI(k)} aria-label={`Show ${k + 1}`} className={`h-2 w-2 rounded-full ${k === i ? "bg-white" : "bg-white/30 hover:bg-white/60"}`} />)}</span>
+                    </div>
+                </>}
+            </div>
+        </dialog>
+    );
 }

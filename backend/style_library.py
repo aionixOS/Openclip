@@ -5,6 +5,9 @@ style_library.py — the Library page: read-only views of the style libraries ke
   ROADMAP.md), written only by the original-video-creator skill. A style's demo is served only when it is an .mp4 whose real
   path is inside DEMO_ROOT (cs-projects: demos may live in a run folder under originals/); the route takes a style id that
   must be in INDEX.json, never a path.
+- Post styles: the shared carousel style library at CAROUSEL_ROOT, one folder per style (style.css + meta.json, sample/slide-NN.jpg
+  and sample/contact.jpg) plus README.md and history.json. A sample is served only by style id and slide number, as a .jpg whose
+  real path is inside CAROUSEL_ROOT.
 - Creative Studio's short-form templates and style groups: asked of Creative Studio's own MCP server over stdio
   (`list_template_library`, `list_styles`), the same tools agents use, so nothing is copied and no token is needed.
 - Music: the tracks themselves are instagram.py's ig_audio table; /music-accounts only says, per Instagram channel, whether its
@@ -29,22 +32,24 @@ router = APIRouter()
 ROOT = os.path.expanduser("~/personal/cs-projects/_library/reel-styles")
 CS_CLI = os.path.expanduser("~/personal/creative-studio/dist/cli/main.js")
 CS_PROJECTS = os.path.expanduser("~/personal/cs-projects")
+CAROUSEL_ROOT = os.path.expanduser("~/personal/cs-projects/_library/carousel-styles")
 DEMO_ROOT = CS_PROJECTS  # INDEX.json demo paths are relative to ROOT and may point into ../../originals/<channel>/<run>/
 CS_TIMEOUT = 20
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+SLIDE = re.compile(r"slide-[0-9]{2}\.jpg")
 
 
-def _json(name: str) -> Optional[dict]:
+def _json(name: str, root: Optional[str] = None) -> Optional[dict]:
     try:
-        with open(os.path.join(ROOT, name)) as f:
+        with open(os.path.join(root or ROOT, name)) as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
 
 
-def _text(rel: str) -> Optional[str]:
+def _text(rel: str, root: Optional[str] = None) -> Optional[str]:
     try:
-        with open(os.path.join(ROOT, rel)) as f:
+        with open(os.path.join(root or ROOT, rel)) as f:
             return f.read()
     except OSError:
         return None
@@ -87,6 +92,49 @@ async def api_demo(style_id: str):
     if path is None:
         raise HTTPException(404, "This style has no demo video under cs-projects")
     return FileResponse(path, media_type="video/mp4")
+
+
+def _post_meta(style_id: str) -> Optional[dict]:
+    """A carousel style's meta.json when the folder is a style (a slug with style.css and a meta.json object), else None."""
+    if not SLUG.fullmatch(style_id) or not os.path.isfile(os.path.join(CAROUSEL_ROOT, style_id, "style.css")):
+        return None
+    meta = _json(os.path.join(style_id, "meta.json"), CAROUSEL_ROOT)
+    return meta if isinstance(meta, dict) else None
+
+
+@router.get("/api/style-library/post-styles")
+async def api_post_styles():
+    if not os.path.isdir(CAROUSEL_ROOT):
+        raise HTTPException(404, f"No carousel style library at {CAROUSEL_ROOT} yet")
+    styles = []
+    for d in os.listdir(CAROUSEL_ROOT):
+        meta = _post_meta(d)
+        if meta is None:
+            continue  # base.css, render.mjs, README.md, a folder that isn't a style
+        try:
+            samples = sum(bool(SLIDE.fullmatch(f)) for f in os.listdir(os.path.join(CAROUSEL_ROOT, d, "sample")))
+        except OSError:
+            samples = 0  # samples not rendered yet
+        styles.append({"id": d, "name": str(meta.get("name") or d), "mood": meta.get("mood", []), "topics": meta.get("topics", []),
+                       "fonts": meta.get("fonts", []), "ai_art": meta.get("ai_art", "none"), "extends": meta.get("extends"), "samples": samples})
+    history = _json("history.json", CAROUSEL_ROOT)
+    return {"readme": _text("README.md", CAROUSEL_ROOT), "history": history if isinstance(history, dict) else {},
+            "styles": sorted(styles, key=lambda s: s["name"].lower())}
+
+
+@router.get("/api/style-library/post-styles/{style_id}/sample/{n}")
+async def api_post_sample(style_id: str, n: str):
+    if not SLUG.fullmatch(style_id):
+        raise HTTPException(400, "A style id is lowercase letters, digits and dashes")
+    if n != "contact" and not (re.fullmatch(r"[0-9]{1,2}", n) and int(n) > 0):
+        raise HTTPException(400, "A sample is 'contact' or a slide number from 1 to 99")
+    if _post_meta(style_id) is None:
+        raise HTTPException(404, "No such post style")
+    root = os.path.realpath(CAROUSEL_ROOT)
+    real = os.path.realpath(os.path.join(root, style_id, "sample", "contact.jpg" if n == "contact" else "slide-%02d.jpg" % int(n)))
+    if os.path.commonpath([root, real]) != root or not real.endswith(".jpg") or not os.path.isfile(real):
+        raise HTTPException(404, "This style has no such sample yet")
+    return FileResponse(real, media_type="image/jpeg")
 
 
 def ask_creative_studio() -> dict:

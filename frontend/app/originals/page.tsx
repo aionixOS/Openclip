@@ -1,9 +1,9 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { ChevronDown, ExternalLink, Flower2, Scissors, Sprout } from "lucide-react";
+import { ChevronDown, ExternalLink, Flower2, Maximize2, Scissors, Sprout } from "lucide-react";
 import { ChosenTrack, CopyInput, OriginalPublication, OriginalStatus, Privacy, Track, approveOriginal, editOriginal, listOriginals, listenUrl, rejectOriginal, originalThumbUrl, originalVideoUrl, replaceOriginalThumb, savedAudio, searchAudio, setOriginalAudio } from "@/lib/originals";
-import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, Badge, PlatformBadge, Tabs, EmptyState, Loading, useToast, Tone } from "@/components/library/ui";
+import { PageHeader, ErrorBanner, inputCls, btnPrimary, btnGhost, card, Badge, PlatformBadge, Tabs, EmptyState, Loading, useToast, Tone, MediaPreview } from "@/components/library/ui";
 import { useUrlState } from "@/lib/useUrlState";
 
 const STATUS: Record<OriginalStatus, { label: string; tone: Tone }> = {
@@ -122,6 +122,7 @@ function OriginalCard({ p, open, onToggle, onChanged }: { p: OriginalPublication
     const [error, setError] = useState("");
     const [rejecting, setRejecting] = useState(false);
     const [reason, setReason] = useState("");
+    const [shown, setShown] = useState<number | null>(null); // the piece open in the full-screen preview
     const dirty = JSON.stringify(toCopy(f)) !== JSON.stringify(copyOf(p));
     const editable = EDITABLE.includes(p.status);
     const set = <K extends keyof Form>(k: K, v: Form[K]) => setF({ ...f, [k]: v });
@@ -158,14 +159,30 @@ function OriginalCard({ p, open, onToggle, onChanged }: { p: OriginalPublication
                 <ChevronDown aria-hidden className={`h-4 w-4 flex-none text-slate-500 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
             </button>
             {open && <div id={body} className="grid gap-6 border-t border-white/[0.06] p-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <div className="space-y-3">
-                <div className={p.pieces.length > 1 ? "flex snap-x gap-3 overflow-x-auto" : ""}>
-                    {p.pieces.map((ext, i) => ext === "jpg"
-                        // eslint-disable-next-line @next/next/no-img-element
-                        ? <img key={i} src={originalVideoUrl(p.id, i)} alt={`Piece ${i + 1}`} className={`rounded-xl bg-black ${p.pieces.length > 1 ? "w-64 shrink-0 snap-start" : "mx-auto max-h-[70vh] w-auto"}`} />
-                        : <video key={i} controls preload="metadata" src={originalVideoUrl(p.id, i)} poster={i === 0 && p.has_thumbnail ? thumb : undefined}
-                            className={p.pieces.length > 1 ? "w-64 shrink-0 snap-start rounded-xl bg-black" : `w-full rounded-xl bg-black ${portrait ? "mx-auto max-h-[70vh] aspect-[9/16] w-auto" : "aspect-video"}`} />)}
+            <div className="min-w-0 space-y-3">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>{p.pieces.length > 1 ? `${p.pieces.length} slides` : FORMAT[p.format]}</span>
+                    <button type="button" onClick={() => setShown(0)} className={btnGhost}><Maximize2 aria-hidden className="h-3.5 w-3.5" />Preview</button>
                 </div>
+                {/* every slide visible at once (a sideways strip hid most of them); a click opens that slide full screen */}
+                <div className={p.pieces.length > 1 ? "grid grid-cols-3 gap-2" : ""}>
+                    {p.pieces.map((ext, i) => p.pieces.length > 1
+                        ? <button key={i} type="button" onClick={() => setShown(i)} aria-label={`Open piece ${i + 1} of ${p.pieces.length}`}
+                            className="group relative aspect-[4/5] overflow-hidden rounded-lg bg-black ring-1 ring-white/10 hover:ring-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                            {ext === "jpg"
+                                // eslint-disable-next-line @next/next/no-img-element
+                                ? <img src={originalVideoUrl(p.id, i)} alt="" className="h-full w-full object-cover transition-transform group-hover:scale-[1.03]" />
+                                : <video src={originalVideoUrl(p.id, i)} preload="metadata" muted className="h-full w-full object-cover" />}
+                            <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">{i + 1}/{p.pieces.length}</span>
+                        </button>
+                        : ext === "jpg"
+                            // eslint-disable-next-line @next/next/no-img-element
+                            ? <img key={i} src={originalVideoUrl(p.id, i)} alt="Post" onClick={() => setShown(0)} className="mx-auto max-h-[70vh] w-auto cursor-zoom-in rounded-xl bg-black" />
+                            : <video key={i} controls preload="metadata" src={originalVideoUrl(p.id, i)} poster={p.has_thumbnail ? thumb : undefined}
+                                className={`w-full rounded-xl bg-black ${portrait ? "mx-auto max-h-[70vh] aspect-[9/16] w-auto" : "aspect-video"}`} />)}
+                </div>
+                {shown !== null && <MediaPreview label={p.title || "Untitled"} start={shown} onClose={() => setShown(null)}
+                    pieces={p.pieces.map((ext, i) => ({ src: originalVideoUrl(p.id, i), video: ext !== "jpg", poster: i === 0 && p.has_thumbnail ? thumb : undefined }))} />}
                 {(p.has_thumbnail || (editable && p.platform === "youtube")) && (
                     <div className="text-xs text-slate-400">Thumbnail
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -209,7 +226,7 @@ function OriginalCard({ p, open, onToggle, onChanged }: { p: OriginalPublication
                 </div>
             </div>
 
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs text-slate-500">Posts as {account}{p.pieces.length > 1 ? ` · ${p.pieces.length} pieces` : ""}</span>
                     {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-300 hover:underline">Open <ExternalLink className="h-3 w-3" /></a>}
