@@ -192,6 +192,24 @@ rl.on('line', l => { const m = JSON.parse(l); if (m.id === 0) return console.log
 assert fake_cs(answer.replace("ERR", "isError: true"))["available"] is False
 ok = fake_cs(answer.replace("ERR", "isError: false"))
 assert ok["available"] is True and ok["templates"]["items"][0]["id"] == "reel-structure" and ok["styles"]["groups"][0]["kind"] == "color", ok
+
+# --- template demos: <TEMPLATE_DEMOS>/<id>/demo.mp4 only, by template id, never outside the folder
+td = os.path.join(tmp, "template-demos")
+sl.TEMPLATE_DEMOS = td
+assert fake_cs(answer.replace("ERR", "isError: false"))["templates"]["items"][0]["demo_served"] is False  # nothing rendered yet (the folder doesn't even exist)
+os.makedirs(os.path.join(td, "reel-structure"))
+open(os.path.join(td, "reel-structure", "demo.mp4"), "w").write("MP4")
+assert fake_cs(answer.replace("ERR", "isError: false"))["templates"]["items"][0]["demo_served"] is True
+r = get("/api/style-library/templates/reel-structure/demo")
+assert r.status_code == 200 and r.content == b"MP4" and r.headers["content-type"] == "video/mp4", r.status_code
+os.makedirs(os.path.join(td, "escape"))
+os.symlink(os.path.join(tmp, "secret.mp4"), os.path.join(td, "escape", "demo.mp4"))  # a symlink out of the folder
+assert get("/api/style-library/templates/escape/demo").status_code == 404
+assert get("/api/style-library/templates/missing/demo").status_code == 404
+assert get("/api/style-library/templates/Bad_Id/demo").status_code == 400
+assert get("/api/style-library/templates/..%2Fsecret/demo").status_code in (400, 404)
+assert get("/api/style-library/templates/reel-structure/demo", "mcp").status_code == 403
+assert client.get("/api/style-library/templates/reel-structure/demo").status_code == 401
 sl.CS_TIMEOUT = 1
 assert fake_cs("setTimeout(() => {}, 5000)")["reason"] == "Creative Studio didn't answer: TimeoutExpired"
 sl.CS_PROJECTS = os.path.join(tmp, "nowhere")
