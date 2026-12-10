@@ -143,7 +143,8 @@ const Chip = ({ text, tone = "text-emerald-200 ring-emerald-400/30" }: { text: s
 
 // One style: what it looks like on the left (our demo, else its strongest reference reel), what it is on the right.
 // One style: a header across the top, then what it looks like (a fixed 9:16 frame, pinned while the details scroll) beside what it is.
-const frame = "relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-black ring-1 ring-inset ring-white/[0.06] max-lg:mx-auto max-lg:max-h-[70vh] max-lg:w-auto";
+// Sized by height so the frame, its controls and the row under it always fit the window (the sticky top is 6rem).
+const frame = "relative mx-auto aspect-[9/16] h-[min(70vh,640px)] max-w-full overflow-hidden rounded-xl bg-black ring-1 ring-inset ring-white/[0.06] lg:h-[min(640px,calc(100vh-10rem))]";
 const panel = "rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]";
 
 function StyleDetail({ s, onBack }: { s: ReelStyle; onBack: () => void }) {
