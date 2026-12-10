@@ -12,7 +12,7 @@ Nothing here is copied from the files it points to. If a line and its source dis
 
 | What | Where |
 |---|---|
-| Licensed SFX, stickers and VFX the editor picks from | `assets/library/manifest.json`, built by `backend/assetlib.py` (see `assets/library/README.md`). uisfx (CC0) is being merged in on this branch. |
+| Licensed SFX, stickers and VFX the editor picks from | `assets/library/manifest.json`, built by `backend/assetlib.py` (see `assets/library/README.md`). It includes 44 uisfx cues (CC0; cinematic, glass, minimal and soft styles) mapped in `UISFX_STYLES` / `UISFX_CUES`. |
 | uisfx pack, original copy (936 UI cues, 12 styles, CC0) | `~/.creative-studio/sfx-lib/uisfx` (`PROVENANCE.md`, `SHA256SUMS`). Golden Geek's `scripts/sting.py` reads it there. |
 | Seeded procedural SFX | Content Garden: `backend/make_sfx.py` writes `assets/sfx`. Essay: `video-motion/scripts/sfx.py` writes `public/sfx`. Golden Geek: `scripts/sfx.py` and `scripts/reel_sfx.py`. |
 | Instagram music catalogue (suggestions only) | `ig_audio` table, read via `openclip_music` |
