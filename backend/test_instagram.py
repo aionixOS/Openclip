@@ -283,7 +283,7 @@ async def main():
 
     # the one-file server answers its random path with the file and everything else with 404
     f = os.path.join(tmp, "a1.mp4")
-    srv, name = instagram._file_server(f)
+    srv, (name,) = instagram._file_server(f)
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
         assert httpx.get(base + name).content == open(f, "rb").read()
@@ -294,6 +294,33 @@ async def main():
         srv.shutdown()
         srv.server_close()
     assert len(name) > 30  # unguessable
+
+    # several files behind one server: each random path answers with its own file
+    srv, names = instagram._file_server(f, os.path.join(tmp, "a1.mp4"))
+    try:
+        assert len(set(names)) == 2 and all(httpx.get(f"http://127.0.0.1:{srv.server_address[1]}{n}").status_code == 200 for n in names)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # a carousel slide is served as an image, not a video
+    j = os.path.join(tmp, "slide.jpg")
+    open(j, "wb").write(b"\xff\xd8\xff")
+    srv, (name,) = instagram._file_server(j)
+    try:
+        assert name.endswith(".jpg") and httpx.head(f"http://127.0.0.1:{srv.server_address[1]}{name}").headers["content-type"] == "image/jpeg"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # the tunnel check reads the A record from public DNS (a CNAME may come first) and treats no answer as not yet
+    real_get = httpx.get
+    try:
+        for answer, want in (([{"type": 5, "data": "x.cdn."}, {"type": 1, "data": "104.16.230.132"}], "104.16.230.132"), ([], None)):
+            httpx.get = lambda *a, answer=answer, **k: httpx.Response(200, json={"Answer": answer})
+            assert instagram._public_ip("a-b.trycloudflare.com") == want, answer
+    finally:
+        httpx.get = real_get
 
     print("test_instagram: all checks passed")
 

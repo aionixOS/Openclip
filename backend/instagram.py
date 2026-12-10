@@ -21,6 +21,7 @@ the endpoint names and limits.
 import asyncio
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
@@ -29,7 +30,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
@@ -52,6 +53,11 @@ POLL = 30            # seconds between container status checks
 PROCESS_LIMIT = 15 * 60
 REFRESH_AFTER = timedelta(days=7)   # Meta allows a refresh once a token is 24h old; refresh weekly, well before 60 days
 CLOUDFLARED = shutil.which("cloudflared") or "/opt/homebrew/bin/cloudflared"
+# A named tunnel on your own domain (fixed hostname: no quick-tunnel rate limit, no fresh DNS to wait for). Without
+# both, serve() falls back to a quick tunnel on trycloudflare.com. The credentials file lives outside every repo.
+TUNNEL_HOST = os.getenv("OPENCLIP_TUNNEL_HOST", "")
+TUNNEL_CREDENTIALS = os.path.expanduser(os.getenv("OPENCLIP_TUNNEL_CREDENTIALS", ""))
+_named = threading.Lock()  # one connector at a time: two on one tunnel would get each other's requests
 graph_call = None    # tests inject a fake: graph_call(method, path, token, params) -> dict
 serve_override = None  # tests inject a fake context manager: serve_override(path) -> public url
 
@@ -133,17 +139,19 @@ def _call(method: str, path: str, token: str, base: str = GRAPH, **params) -> di
 # One file, briefly public
 # ---------------------------------------------------------------------------
 
-def _file_server(path: str) -> tuple[ThreadingHTTPServer, str]:
-    """A localhost server that answers exactly one random path with exactly one file, and 404 to everything else."""
-    name = f"/{secrets.token_urlsafe(24)}.mp4"
+def _file_server(*paths: str) -> tuple[ThreadingHTTPServer, list[str]]:
+    """A localhost server that answers one random path per file with that file, and 404 to everything else."""
+    names = [f"/{secrets.token_urlsafe(24)}{os.path.splitext(p)[1] or '.mp4'}" for p in paths]  # .jpg for a JPEG: name and type agree
+    files = dict(zip(names, paths))
 
     class One(BaseHTTPRequestHandler):
         def _send(self, body: bool) -> None:
-            if self.path.split("?")[0] != name:
+            path = files.get(self.path.split("?")[0])
+            if not path:
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "video/mp4")  # carousel slides are JPEGs
             self.send_header("Content-Length", str(os.path.getsize(path)))
             self.end_headers()
             if body:
@@ -156,19 +164,23 @@ def _file_server(path: str) -> tuple[ThreadingHTTPServer, str]:
         def do_HEAD(self):
             self._send(False)
 
-        def log_message(self, *a):
-            pass
+        def log_message(self, fmt, *a):  # who fetched what, so a platform's "couldn't fetch" can be traced
+            h = getattr(self, "headers", None) or {}  # a malformed request has no headers
+            logger.info("served %s to %s (%s)", fmt % a, h.get("CF-Connecting-IP", "local"), h.get("User-Agent", "-"))
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), One)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, name
+    return srv, names
 
 
 def _tunnel(port: int) -> tuple[subprocess.Popen, str]:
-    """A cloudflared quick tunnel (no account, random hostname) to one local port."""
-    p = subprocess.Popen([CLOUDFLARED, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+    """A cloudflared tunnel to one local port: the named one when configured, else a quick tunnel (random hostname)."""
+    named = TUNNEL_HOST and TUNNEL_CREDENTIALS
+    args = (["--credentials-file", TUNNEL_CREDENTIALS, "--url", f"http://127.0.0.1:{port}", "run",
+             json.load(open(TUNNEL_CREDENTIALS))["TunnelID"]] if named else ["--url", f"http://127.0.0.1:{port}"])
+    p = subprocess.Popen([CLOUDFLARED, "tunnel", "--no-autoupdate", *args],
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    found: list[str] = []
+    found: list[str] = [f"https://{TUNNEL_HOST}"] if named else []
     ready = threading.Event()
 
     def drain():  # keep reading so the pipe never fills; remember the hostname and when the edge is connected
@@ -182,32 +194,49 @@ def _tunnel(port: int) -> tuple[subprocess.Popen, str]:
     if not ready.wait(60) or not found:
         p.terminate()
         raise IGError("retry", "couldn't open the cloudflared tunnel Instagram fetches the video through")
-    time.sleep(8)  # the new hostname needs a moment in DNS; asking too early caches "not found" on this Mac
+    if not named:
+        time.sleep(8)  # the new hostname needs a moment in DNS; asking too early caches "not found" on this Mac
     return p, found[0]
 
 
+def _public_ip(host: str) -> str | None:
+    """The host's IPv4 address from Cloudflare's DNS over HTTPS. This Mac's resolver is often a router that caches the
+    "not found" it got while a fresh quick-tunnel hostname didn't exist yet, and then answers it for longer than the
+    reachability check waits, though Instagram's servers resolve the name fine (seen 2026-12-10, router 192.168.88.1)."""
+    r = httpx.get("https://1.1.1.1/dns-query", params={"name": host, "type": "A"},
+                  headers={"accept": "application/dns-json"}, timeout=10)
+    return next((a["data"] for a in r.json().get("Answer", []) if a.get("type") == 1), None)  # type 1 = A; skip CNAMEs
+
+
 @contextmanager
-def serve(path: str):
-    """Yield a public URL for this one file; close the tunnel and the server on the way out, whatever happens."""
+def serve(*paths: str):
+    """Yield a public URL for each file, all through one tunnel: Cloudflare rate-limits quick tunnels (429 after a tunnel per
+    carousel slide per retry, 2026-12-10). Close the tunnel and the server on the way out, whatever happens."""
     if serve_override:
-        with serve_override(path) as url:
-            yield url
+        with ExitStack() as stack:
+            yield [stack.enter_context(serve_override(p)) for p in paths]
         return
-    srv, name = _file_server(path)
+    srv, names = _file_server(*paths)
+    name = names[0]  # one server behind one tunnel: if the first file answers, they all do
     tun = None
+    lock = _named if TUNNEL_HOST and TUNNEL_CREDENTIALS else None
+    if lock:
+        lock.acquire()
     try:
         tun, base = _tunnel(srv.server_address[1])
-        url = base + name
+        host = base.split("/")[2]
         for _ in range(30):  # a fresh quick-tunnel hostname takes a few seconds to resolve
             try:
-                if httpx.head(url, timeout=10).status_code == 200:
-                    break
-            except httpx.HTTPError:
+                ip = _public_ip(host)  # look as Instagram does: through the tunnel's public IP, not this Mac's DNS
+                with httpx.Client(timeout=10) as c:  # only a Client takes extensions (SNI) in httpx 0.28
+                    if ip and c.head(f"https://{ip}{name}", headers={"Host": host}, extensions={"sni_hostname": host}).status_code == 200:
+                        break
+            except (httpx.HTTPError, ValueError):  # ValueError: a DNS answer that isn't JSON
                 pass
             time.sleep(2)
         else:
             raise IGError("retry", "the tunnel opened but the video wasn't reachable through it")
-        yield url
+        yield [base + n for n in names]
     finally:
         if tun:
             tun.terminate()
@@ -217,6 +246,8 @@ def serve(path: str):
                 tun.kill()
         srv.shutdown()
         srv.server_close()
+        if lock:
+            lock.release()
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +278,7 @@ def prepare(token: str, user_id: str, path: str, text: str, base: str = GRAPH, t
     """Hand Meta the video and wait until it's processed. Nothing is public yet, so a failure here is safe to retry.
     trial: a Trial Reel (non-followers first). MANUAL = a person graduates it to followers in the app; there is no API for that."""
     th = base == THREADS
-    with serve(path) as url:
+    with serve(path) as (url,):
         if th:
             cid = _call("POST", f"{user_id}/threads", token, base, media_type="VIDEO", video_url=url, text=text)["id"]
         else:
@@ -282,13 +313,13 @@ def prepare_media(token: str, user_id: str, fmt: str, paths: list[str], text: st
     """An Instagram container for an original of any format, processed and ready for publish(). Nothing is public yet.
     reel: as prepare(), plus audio_configuration when a track was picked (Meta refuses the Reel if the track is gone: it never
     posts without it). post: one JPEG with the caption. story: one JPEG or video, no caption (Stories have none).
-    carousel: each piece is its own container, fetched while its own tunnel is up, then a parent with the caption."""
+    carousel: each piece is its own container, all fetched through one tunnel, then a parent with the caption."""
     if fmt == "reel" and not audio:
         return prepare(token, user_id, paths[0], text, base, trial)
     if fmt == "carousel":
         kids = []
-        for path in paths:
-            with serve(path) as url:
+        with serve(*paths) as urls:
+            for path, url in zip(paths, urls):
                 extra = {} if path.endswith(".jpg") else {"media_type": "VIDEO"}
                 kids.append(_wait(token, _call("POST", f"{user_id}/media", token, base, is_carousel_item="true", **extra, **_media(path, url))["id"], base))
         return _wait(token, _call("POST", f"{user_id}/media", token, base, media_type="CAROUSEL", children=",".join(kids), caption=text)["id"], base)
@@ -298,7 +329,7 @@ def prepare_media(token: str, user_id: str, fmt: str, paths: list[str], text: st
         params["audio_configuration"] = json.dumps({k: audio[k] for k in ("audio_id", "audio_volume", "video_volume")}, separators=(",", ":"))
         if trial:
             params["trial_params"] = json.dumps({"graduation_strategy": "MANUAL"})
-    with serve(paths[0]) as url:
+    with serve(paths[0]) as (url,):
         return _wait(token, _call("POST", f"{user_id}/media", token, base, **params, **_media(paths[0], url))["id"], base)
 
 
