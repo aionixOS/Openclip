@@ -1,7 +1,7 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ArrowUpRight } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowUpRight, Maximize2 } from "lucide-react";
 import { PageHeader, ErrorBanner, MediaPreview, btnGhost, btnPrimary, card, embedUrl, inputCls, useReelPreview } from "@/components/library/ui";
 import { req } from "@/lib/library";
 import { getApiBaseUrl } from "@/lib/api";
@@ -142,40 +142,56 @@ const Chip = ({ text, tone = "text-emerald-200 ring-emerald-400/30" }: { text: s
     <span className={`pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tone}`}>{text}</span>;
 
 // One style: what it looks like on the left (our demo, else its strongest reference reel), what it is on the right.
+// One style: a header across the top, then what it looks like (a fixed 9:16 frame, pinned while the details scroll) beside what it is.
+const frame = "relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-black ring-1 ring-inset ring-white/[0.06] max-lg:mx-auto max-lg:max-h-[70vh] max-lg:w-auto";
+const panel = "rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]";
+
 function StyleDetail({ s, onBack }: { s: ReelStyle; onBack: () => void }) {
     const [label, why, cls] = STATUS[s.status] ?? [s.status, "", grey];
     const ref = s.benchmark_items.find((b) => embedUrl(b.url));
+    const [full, setFull] = useState(false);
+    const video = useRef<HTMLVideoElement>(null);
+    // Our demo plays muted on arrival, unless the person asked for less motion: then it waits for a press of play.
+    useEffect(() => { if (!matchMedia("(prefers-reduced-motion: reduce)").matches) video.current?.play().catch(() => {}); }, [s.id]);
     return (
         <div className="flex flex-col gap-5">
-            <button onClick={onBack} className={`${btnGhost} self-start !py-1 text-xs`}><ArrowLeft className="h-3.5 w-3.5" /> All styles</button>
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+            <header className="flex flex-col gap-3">
+                <button onClick={onBack} className={`${btnGhost} self-start !py-1 text-xs`}><ArrowLeft className="h-3.5 w-3.5" /> All styles</button>
+                <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-semibold text-white">{s.name}</h2><Badge label={label} title={why} cls={cls} /></div>
+                <p className="-mt-2 text-sm text-slate-400">Route: {s.route}</p>
+            </header>
+            <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
                 <aside className="flex flex-col gap-2 lg:sticky lg:top-24 lg:self-start">
                     {s.demo_served ? <>
-                        <video controls playsInline preload="metadata" src={demoSrc(s.id)} className="aspect-[9/16] w-full rounded-xl bg-black object-contain" />
-                        <p className="text-xs text-emerald-200/80">Our demo</p>
+                        <div className={frame}>
+                            <video ref={video} key={s.id} src={demoSrc(s.id)} muted loop controls playsInline preload="metadata" aria-label={`${s.name}: our demo`} className="h-full w-full object-contain" />
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs text-emerald-200/80">Our demo</span>
+                            <button onClick={() => setFull(true)} className={`${btnGhost} !py-1 text-xs`}><Maximize2 className="h-3.5 w-3.5" /> Full screen</button>
+                        </div>
                     </> : ref ? <>
-                        <iframe src={embedUrl(ref.url)!} title={`${s.name}: reference reel by ${ref.creator}`} className="h-[min(78vh,640px)] w-full rounded-xl bg-white" />
+                        <div className={`${frame} bg-white`}>
+                            <iframe src={embedUrl(ref.url)!} title={`${s.name}: reference reel by ${ref.creator}`} className="absolute inset-0 h-full w-full" />
+                        </div>
                         <p className="text-xs text-slate-500">No demo of ours yet. Reference reel by <span className="text-slate-300">{ref.creator}</span>, someone else&apos;s work.</p>
-                    </> : <div className="grid aspect-[9/16] place-items-center rounded-xl bg-white/[0.02] text-sm text-slate-500 ring-1 ring-inset ring-white/[0.06]">No demo rendered yet</div>}
+                    </> : <div className={`${frame} grid place-items-center !bg-white/[0.02] text-sm text-slate-500`}>No demo rendered yet</div>}
                     {s.demo && !s.demo_served && <p className="text-xs text-amber-200/80">The demo ({s.demo}) isn&apos;t served here: it is missing, not an .mp4, or outside cs-projects.</p>}
                 </aside>
                 <div className="flex min-w-0 flex-col gap-5">
-                    <div>
-                        <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-semibold text-white">{s.name}</h2><Badge label={label} title={why} cls={cls} /></div>
-                        <p className="mt-1 text-sm text-slate-400">Route: {s.route}</p>
-                        <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[7rem_1fr]">
-                            {Object.entries(s.tags).map(([k, v]) => <Fragment key={k}><dt className="capitalize text-slate-500">{k}</dt><dd className="text-slate-300">{Array.isArray(v) ? v.join(", ") : v}</dd></Fragment>)}
-                        </dl>
-                    </div>
+                    <dl className={`${panel} grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[7rem_1fr]`}>
+                        {Object.entries(s.tags).map(([k, v]) => <Fragment key={k}><dt className="capitalize text-slate-500">{k}</dt><dd className="text-slate-300">{Array.isArray(v) ? v.join(", ") : v}</dd></Fragment>)}
+                    </dl>
                     <section>
                         <h3 className="mb-2 text-sm font-semibold text-white">Benchmark reels</h3>
                         <Benchmarks items={s.benchmark_items} />
                     </section>
-                    <section className="rounded-xl bg-white/[0.02] p-4 ring-1 ring-inset ring-white/[0.06]">
+                    <section className={panel}>
                         {s.markdown ? <Markdown text={s.markdown} /> : <p className="text-sm text-slate-500">STYLE.md is missing.</p>}
                     </section>
                 </div>
             </div>
+            {full && <MediaPreview label={s.name} pieces={[{ src: demoSrc(s.id), video: true }]} onClose={() => setFull(false)} />}
         </div>
     );
 }
