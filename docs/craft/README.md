@@ -35,6 +35,7 @@ Nothing here is copied from the files it points to. If a line and its source dis
 
 ## Retention editing
 
+- **binding:** every video's hook and loop-back live in its script, before any render: a first spoken line of at most 8 words with no greeting, a last spoken line that is not a sign-off or CTA, and `<!-- hook: -->` / `<!-- loop: last -> first -->` lines matching both. A Short cut from a longer video gets its own script first. Enforced by `original-video-creator/scripts/hook_loop_check.py` (gate 2 blocker). Evidence: Golden Geek Shorts on 2026-12-11. The one that opens mid-story and loops scored 138 % average viewed. The three without a designed loop scored 42–46 %.
 - **guidance:** the first frame proves the first line: a before/after, a rolling counter, or chaos snapping into order within 1 s. Evidence: `reel-self-demonstrating-retention-edits`, `craft-hub-reels`.
 - **guidance:** something changes on screen every 0.5–1 s; a cut is only one kind of change (typing, a counter tick, a morph). Evidence: `visual-change-pacing`, plus the Hostinger reel in `craft-hub-reels` (1 cut in 29 s, continuous change).
 - **guidance:** every listed point gets a cut, a scale step or a text change on the *onset* of the point. Evidence: `reel-self-demonstrating-retention-edits`.

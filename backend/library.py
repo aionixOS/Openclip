@@ -346,7 +346,8 @@ async def init_schema() -> None:
                       "review_verdict TEXT",  # JSON: a reviewer's approve/reject/revise with reasons, tied to the version reviewed
                       "engagement TEXT"],  # JSON: what the audience did at this moment (engagement.measure), NULL = no data
             # an original's stats carry its contentId (clip_id is then ''); saves come from Instagram insights
-            "video_stats": ["content_id TEXT", "saves INTEGER"],
+            "video_stats": ["content_id TEXT", "saves INTEGER",
+                            "retention TEXT"],  # JSON [[time ratio, watch ratio, vs similar videos], ...] from YouTube Analytics
         }
         for table, cols in new_cols.items():
             existing = {r[1] for r in await (await conn.execute(f"PRAGMA table_info({table})")).fetchall()}

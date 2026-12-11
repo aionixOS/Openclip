@@ -38,13 +38,18 @@ class FakeYT:
 class FakeAnalytics:
     def reports(self): return self
     def query(self, **kw):
-        assert kw["filters"].startswith("video==") and "averageViewPercentage" in kw["metrics"]
+        assert kw["filters"].startswith("video==")
+        if kw["dimensions"] == "elapsedVideoTimeRatio":  # the curve: one video per query
+            assert "," not in kw["filters"] and kw["metrics"] == "audienceWatchRatio,relativeRetentionPerformance"
+            return Q({"rows": [[0.01, 1.0, 0.6], [1, 0.45, 0.52]]})
+        assert "averageViewPercentage" in kw["metrics"]
         return Q({"rows": [[v, 3, 71.5, 14.2, 1] for v in kw["filters"][7:].split(",")]})
 
 
 pubs = [{"platform_video_id": "v1", "destination_id": "d", "clip_id": "c1", "published": "2026-11-10"}]
 rows = learning.fetch_stats(FakeYT(), FakeAnalytics(), pubs)
 assert rows[0]["views"] == 120 and rows[0]["avg_view_pct"] == 71.5 and rows[0]["subs_gained"] == 1, rows
+assert json.loads(rows[0]["retention"]) == [[0.01, 1.0, 0.6], [1.0, 0.45, 0.52]], rows
 assert "avg_view_pct" not in learning.fetch_stats(FakeYT(), None, pubs)[0]  # no analytics scope: counts only
 
 

@@ -48,6 +48,15 @@ def fetch_stats(yt, analytics, pubs: list[dict]) -> list[dict]:
                                           filters="video==" + ",".join(ids[i:i + 200])).execute()
             for vid, shares, pct, secs, subs in r.get("rows", []):
                 out.setdefault(vid, {}).update({"shares": int(shares), "avg_view_pct": float(pct), "avg_view_s": float(secs), "subs_gained": int(subs)})
+        # the retention curve: Analytics serves it for one video per query, 100 points of [time ratio, watch ratio, vs similar videos]
+        # ponytail: one request per video on every refresh; skip videos older than ~30 days if quota ever bites
+        # lifetime range: from the publish date it can come back empty (Analytics days are Pacific time; private uploads count earlier)
+        for vid in ids:
+            r = analytics.reports().query(ids="channel==MINE", startDate="2020-01-01", endDate=date.today().isoformat(),
+                                          dimensions="elapsedVideoTimeRatio", metrics="audienceWatchRatio,relativeRetentionPerformance",
+                                          filters="video==" + vid).execute()
+            if r.get("rows"):
+                out.setdefault(vid, {})["retention"] = json.dumps([[float(t), round(float(w), 4), round(float(p), 4)] for t, w, p in r["rows"]])
     by_id = {p["platform_video_id"]: p for p in pubs}
     return [{**by_id[vid], **st} for vid, st in out.items() if vid in by_id]
 
@@ -56,14 +65,15 @@ async def save_stats(rows: list[dict]) -> None:
     for r in rows:
         await library._exec(
             """INSERT INTO video_stats (platform_video_id, destination_id, clip_id, fetched_at, views, likes, comments, shares, avg_view_pct,
-               avg_view_s, subs_gained, content_id, saves) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+               avg_view_s, subs_gained, content_id, saves, retention) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(platform_video_id) DO UPDATE SET fetched_at=excluded.fetched_at, views=COALESCE(excluded.views, views),
                likes=COALESCE(excluded.likes, likes), comments=COALESCE(excluded.comments, comments), shares=COALESCE(excluded.shares, shares),
                avg_view_pct=COALESCE(excluded.avg_view_pct, avg_view_pct), avg_view_s=COALESCE(excluded.avg_view_s, avg_view_s),
                subs_gained=COALESCE(excluded.subs_gained, subs_gained), content_id=COALESCE(excluded.content_id, content_id),
-               saves=COALESCE(excluded.saves, saves)""",
+               saves=COALESCE(excluded.saves, saves), retention=COALESCE(excluded.retention, retention)""",
             (r["platform_video_id"], r["destination_id"], r.get("clip_id") or "", library.now(), r.get("views"), r.get("likes"), r.get("comments"),
-             r.get("shares"), r.get("avg_view_pct"), r.get("avg_view_s"), r.get("subs_gained"), r.get("content_id"), r.get("saves")))
+             r.get("shares"), r.get("avg_view_pct"), r.get("avg_view_s"), r.get("subs_gained"), r.get("content_id"), r.get("saves"),
+             r.get("retention")))
 
 
 async def experiments(strategy: str) -> list[dict]:

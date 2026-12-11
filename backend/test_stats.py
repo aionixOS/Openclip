@@ -112,7 +112,8 @@ async def flow():
     pubs = {p["platform"]: p for p in s["publications"]}
     assert pubs["youtube"]["views"] == 420 and pubs["youtube"]["url"].endswith("v=v1") and pubs["youtube"]["fetchedAt"]
     assert pubs["instagram"] == {**pubs["instagram"], "views": 1500, "likes": 90, "comments": 7, "shares": 12, "saves": 30, "avgViewPct": None}
-    assert set(pubs["instagram"]) == {"platform", "url", "views", "likes", "comments", "shares", "saves", "avgViewPct", "fetchedAt"}
+    assert set(pubs["instagram"]) == {"platform", "url", "views", "likes", "comments", "shares", "saves", "avgViewPct", "retention", "fetchedAt"}
+    assert pubs["instagram"]["retention"] is None  # Meta has no curve to give
     s2 = stats["sha256:" + "2" * 64]  # no hook, no formula, no source: nulls
     assert (s2["hook"], s2["hookFormula"], s2["project"], s2["doc"], s2["publications"][0]["url"]) == (None, None, None, None, None), s2
 
