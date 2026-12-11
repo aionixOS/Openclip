@@ -785,6 +785,14 @@ YT2 = post(manifest(path=VT2, sha=VT2SHA, targets=[{"destinationId": MONO, "priv
 r = client.put(f"/api/originals/{YT2}", json={"title": "t", "privacy": "private", "trial": True}, headers=browser)
 assert r.status_code == 400 and "only an Instagram Reel" in r.text, r.text
 
+# --- a repeat delivery to a new destination takes its own copy (a Short's link and #Shorts must not reach Instagram)
+VC, VCSHA = write("per-dest-copy.mp4", os.urandom(100_000))
+assert post(manifest(path=VC, sha=VCSHA, copy__title="YT title #Shorts", targets=[{"destinationId": GG, "privacy": "private", "publishAt": None}])).status_code == 201
+r = post(manifest(path=VC, sha=VCSHA, copy__title="IG title", copy__caption="no link", targets=[{"destinationId": MONO, "privacy": "private", "publishAt": None}]))
+assert r.status_code == 200, r.text
+pubs = {p["destinationId"]: pub_row(p["publicationId"]) for p in r.json()["publications"]}
+assert (pubs[MONO]["title"], pubs[MONO]["caption"]) == ("IG title", "no link") and pubs[GG]["title"] == "YT title #Shorts", pubs
+
 # --- nothing uploads at import or startup in tests: the loop is started only from api.on_startup
 import inspect  # noqa: E402
 assert "originals.start()" in inspect.getsource(api.on_startup) and "create_task" not in inspect.getsource(originals.init_schema)

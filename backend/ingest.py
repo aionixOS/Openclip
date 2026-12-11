@@ -234,7 +234,7 @@ async def api_ingest(request: Request):
                 a = (await library._rows("SELECT * FROM original_assets WHERE content_id = ?", (m["contentId"],)))[0]
                 stored = json.loads(a["manifest"])
                 await check_targets(new, stored["rights"])
-                await add_publications(a["id"], new, stored["copy"])
+                await add_publications(a["id"], new, m["copy"])  # copy is per delivery (each platform its own); rights are the stored bytes'
                 existing = await asset_body(m["contentId"])
             return JSONResponse(existing, status_code=200)
 
