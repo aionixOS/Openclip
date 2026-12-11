@@ -346,17 +346,18 @@ def publish(token: str, user_id: str, cid: str, base: str = GRAPH) -> tuple[str,
 # https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights
 # likes, comments and saved are FEED and REELS only; a story has views and shares, and only for 24 hours. Needs
 # instagram_business_manage_insights (Instagram Login) or instagram_manage_insights (Facebook/Unified login).
-# Reels also have ig_reels_avg_watch_time, but the docs don't give its unit, so it isn't read and avgViewPct stays null
-# for Instagram. ponytail: add it once a live reel's value is checked against the reel's length.
-INSIGHTS = {"reel": "views,likes,comments,shares,saved", "post": "views,likes,comments,shares,saved",
+# Reels also have ig_reels_avg_watch_time in milliseconds (checked live 2026-12-11: ig_reels_video_view_total_time / reach
+# gave the same 10.9 s) and reels_skip_rate, a percentage of viewers who swiped away at the start.
+INSIGHTS = {"reel": "views,likes,comments,shares,saved,ig_reels_avg_watch_time,reels_skip_rate", "post": "views,likes,comments,shares,saved",
             "carousel": "views,likes,comments,shares,saved", "story": "views,shares"}
 _INSIGHT_COLS = {"views": "views", "likes": "likes", "comments": "comments", "shares": "shares", "saved": "saves"}
 _insights_warned: set[str] = set()  # kinds of failure already logged in this refresh
 
 
-def fetch_insights(token: str, media_id: str, fmt: str = "reel", base: str = GRAPH) -> Optional[dict]:
+def fetch_insights(token: str, media_id: str, fmt: str = "reel", base: str = GRAPH, duration_s: Optional[float] = None) -> Optional[dict]:
     """Lifetime counts of one post as video_stats columns, or None when Meta won't give them (no insights permission, a
-    story past 24 hours, a deleted post). Each kind of failure is logged once per refresh; _call keeps the token out of errors."""
+    story past 24 hours, a deleted post). A reel also gets avg_view_s and skip_rate, and avg_view_pct when its length is
+    known. Each kind of failure is logged once per refresh; _call keeps the token out of errors."""
     try:
         data = _call("GET", f"{media_id}/insights", token, base, metric=INSIGHTS.get(fmt, INSIGHTS["post"])).get("data") or []
     except IGError as e:
@@ -367,8 +368,16 @@ def fetch_insights(token: str, media_id: str, fmt: str = "reel", base: str = GRA
     out = {}
     for m in data:
         v = (m.get("total_value") or {}).get("value", (m.get("values") or [{}])[0].get("value"))
-        if m.get("name") in _INSIGHT_COLS and v is not None:
+        if v is None:
+            continue
+        if m.get("name") in _INSIGHT_COLS:
             out[_INSIGHT_COLS[m["name"]]] = int(v)
+        elif m.get("name") == "ig_reels_avg_watch_time":
+            out["avg_view_s"] = round(v / 1000, 2)
+            if duration_s:  # same meaning as YouTube's averageViewPercentage: rewatches can take it past 100
+                out["avg_view_pct"] = round(100 * v / 1000 / duration_s, 2)
+        elif m.get("name") == "reels_skip_rate":
+            out["skip_rate"] = float(v)
     return out
 
 
@@ -376,7 +385,7 @@ async def refresh_stats() -> None:
     """Insights of every published Instagram original, on publisher's STATS_EVERY timer. A failure keeps the rows already saved."""
     _insights_warned.clear()
     try:
-        pubs = await library._rows("""SELECT op.destination_id, op.platform_video_id, a.content_id, a.format
+        pubs = await library._rows("""SELECT op.destination_id, op.platform_video_id, a.content_id, a.format, a.manifest
                                       FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
                                       WHERE op.platform = 'instagram' AND op.status = 'published' AND op.platform_video_id != ''""")
     except sqlite3.OperationalError:  # originals tables not created (a test DB without originals.init_schema)
@@ -386,7 +395,8 @@ async def refresh_stats() -> None:
         if not matches(tok, "instagram"):
             continue
         try:
-            st = await asyncio.to_thread(fetch_insights, tok["access_token"], p["platform_video_id"], p["format"], tok.get("graph", GRAPH))
+            duration = (json.loads(p["manifest"] or "{}").get("file") or {}).get("durationS")
+            st = await asyncio.to_thread(fetch_insights, tok["access_token"], p["platform_video_id"], p["format"], tok.get("graph", GRAPH), duration)
         except Exception as e:
             logger.warning("Instagram insights failed for media %s: %s", p["platform_video_id"], type(e).__name__)
             continue

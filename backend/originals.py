@@ -345,7 +345,7 @@ async def api_v1_stats():
     out: dict = {}
     for r in await library._rows(
             """SELECT a.content_id, a.format, a.manifest, op.platform, op.url, s.views, s.likes, s.comments, s.shares, s.saves,
-                      s.avg_view_pct, s.retention, s.fetched_at
+                      s.avg_view_pct, s.skip_rate, s.retention, s.fetched_at
                FROM original_publications op JOIN original_assets a ON a.id = op.asset_id
                LEFT JOIN video_stats s ON s.platform_video_id = op.platform_video_id AND s.destination_id = op.destination_id
                WHERE op.status = 'published' ORDER BY a.created_at DESC, op.destination_id"""):
@@ -357,7 +357,7 @@ async def api_v1_stats():
                                     "project": src.get("project") or None, "doc": src.get("doc") or None, "publications": []}
         out[r["content_id"]]["publications"].append(
             {"platform": r["platform"], "url": r["url"] or None, "views": r["views"], "likes": r["likes"], "comments": r["comments"],
-             "shares": r["shares"], "saves": r["saves"], "avgViewPct": r["avg_view_pct"],
+             "shares": r["shares"], "saves": r["saves"], "avgViewPct": r["avg_view_pct"], "skipRate": r["skip_rate"],
              "retention": json.loads(r["retention"]) if r["retention"] else None, "fetchedAt": r["fetched_at"]})
     return list(out.values())
 

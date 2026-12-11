@@ -347,7 +347,8 @@ async def init_schema() -> None:
                       "engagement TEXT"],  # JSON: what the audience did at this moment (engagement.measure), NULL = no data
             # an original's stats carry its contentId (clip_id is then ''); saves come from Instagram insights
             "video_stats": ["content_id TEXT", "saves INTEGER",
-                            "retention TEXT"],  # JSON [[time ratio, watch ratio, vs similar videos], ...] from YouTube Analytics
+                            "retention TEXT",  # JSON [[time ratio, watch ratio, vs similar videos], ...] from YouTube Analytics
+                            "skip_rate REAL"],  # % who swiped away at the start (Instagram reels_skip_rate)
         }
         for table, cols in new_cols.items():
             existing = {r[1] for r in await (await conn.execute(f"PRAGMA table_info({table})")).fetchall()}

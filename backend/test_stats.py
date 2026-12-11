@@ -34,6 +34,7 @@ def fake_graph(method, path, token, params):
     return {"data": [{"name": "views", "period": "lifetime", "values": [{"value": 1500}]},
                      {"name": "likes", "values": [{"value": 90}]}, {"name": "comments", "values": [{"value": 7}]},
                      {"name": "shares", "total_value": {"value": 12}}, {"name": "saved", "values": [{"value": 30}]},
+                     {"name": "ig_reels_avg_watch_time", "values": [{"value": 10820}]}, {"name": "reels_skip_rate", "values": [{"value": 40.4}]},
                      {"name": "reach", "values": [{"value": 999}]}]}  # not a video_stats column: ignored
 
 
@@ -51,8 +52,10 @@ instagram.graph_call = fake_graph
 publisher.service_factory = lambda dest_id: FakeYT()
 
 # --- fetch_insights maps Meta's names to video_stats columns, per media type
-assert instagram.fetch_insights("TKN", "m1", "reel") == {"views": 1500, "likes": 90, "comments": 7, "shares": 12, "saves": 30}
-assert graph["calls"][-1] == ("m1/insights", "views,likes,comments,shares,saved")
+base = {"views": 1500, "likes": 90, "comments": 7, "shares": 12, "saves": 30, "avg_view_s": 10.82, "skip_rate": 40.4}
+assert instagram.fetch_insights("TKN", "m1", "reel") == base  # length unknown: no avg_view_pct
+assert instagram.fetch_insights("TKN", "m1", "reel", duration_s=11.666667) == {**base, "avg_view_pct": 92.74}  # ms / 1000 / length
+assert graph["calls"][-1] == ("m1/insights", "views,likes,comments,shares,saved,ig_reels_avg_watch_time,reels_skip_rate")
 instagram.fetch_insights("TKN", "s1", "story")
 assert graph["calls"][-1] == ("s1/insights", "views,shares")  # likes/comments/saved don't exist for a story
 
@@ -111,8 +114,8 @@ async def flow():
         "reel", "Why cats sit in boxes", "Your cat is not weird.", "myth-bust", "cat-facts", "boxes"), s
     pubs = {p["platform"]: p for p in s["publications"]}
     assert pubs["youtube"]["views"] == 420 and pubs["youtube"]["url"].endswith("v=v1") and pubs["youtube"]["fetchedAt"]
-    assert pubs["instagram"] == {**pubs["instagram"], "views": 1500, "likes": 90, "comments": 7, "shares": 12, "saves": 30, "avgViewPct": None}
-    assert set(pubs["instagram"]) == {"platform", "url", "views", "likes", "comments", "shares", "saves", "avgViewPct", "retention", "fetchedAt"}
+    assert pubs["instagram"] == {**pubs["instagram"], "views": 1500, "likes": 90, "comments": 7, "shares": 12, "saves": 30, "avgViewPct": None, "skipRate": 40.4}  # no file length in the seed: no %
+    assert set(pubs["instagram"]) == {"platform", "url", "views", "likes", "comments", "shares", "saves", "avgViewPct", "skipRate", "retention", "fetchedAt"}
     assert pubs["instagram"]["retention"] is None  # Meta has no curve to give
     s2 = stats["sha256:" + "2" * 64]  # no hook, no formula, no source: nulls
     assert (s2["hook"], s2["hookFormula"], s2["project"], s2["doc"], s2["publications"][0]["url"]) == (None, None, None, None, None), s2
