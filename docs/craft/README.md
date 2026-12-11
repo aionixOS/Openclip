@@ -65,6 +65,16 @@ Use the terms by name in specs. Values come from the `motion-design-skills:anima
 - **binding:** pick a style from `_library/reel-styles/INDEX.json`, and beat its `benchmarks.json` entries; never copy them. Owned by the original-video-creator skill.
 - **proposed:** `product-ui-motion`: product UI parts act out the story in one dark space and a cursor drives each beat. It's in `benchmarks.json` `proposedStyles`. Evidence: `hostinger-reel-style`.
 
+## Quality bar: animated scenes
+
+The owner's target for animated (non-explainer) videos, set 2026-12-11 from three reference reels. Evidence: `animation-quality-bar`, which also measures current renders against it.
+
+- **guidance:** every frame is a full-bleed, lit place, with no panels or UI. Light carries the mood (golden hour, dappled shade, shafts, rain). Use specific small objects, not generic ones.
+- **guidance:** match motion texture to the medium. Either drawn-on-twos micro-motion with a locked camera, or one continuous camera move per shot. Never cut fast on stills.
+- **guidance:** music edits the piece. Cut on the beat; no narration, at most one line of text. Hook with a montage (7 shots in 2.4 s) or a new world every second.
+- **guidance:** measurable floor. Mean saturation (ffmpeg `signalstats` SATAVG) of 8 or more, against 3 in current dark-UI renders. Shots of 1–3 s.
+- **rights:** generate with commercially cleared models only (OpenArt Plus; never Wan Turbo or LivePortrait for publishing). Prompt for qualities, never "in the style of" a studio or film. A re-edit of film footage is a mood reference only.
+
 ## Rights notes
 
 - **video-shotcraft** (Apache-2.0, Remotion): a candidate tool, not yet audited.
