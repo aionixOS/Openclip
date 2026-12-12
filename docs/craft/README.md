@@ -12,7 +12,7 @@ Nothing here is copied from the files it points to. If a line and its source dis
 
 | What | Where |
 |---|---|
-| Licensed SFX, stickers and VFX the editor picks from | `assets/library/manifest.json`, built by `backend/assetlib.py` (see `assets/library/README.md`). It includes 44 uisfx cues (CC0; cinematic, glass, minimal and soft styles) mapped in `UISFX_STYLES` / `UISFX_CUES`. |
+| Licensed SFX, stickers and VFX the editor picks from | `assets/library/manifest.json`, built by `backend/assetlib.py` (see `assets/library/README.md`). It includes 68 uisfx cues (CC0; cinematic, glass, minimal and soft styles, plus mechanical `typing` and three scifi cues) mapped in `UISFX_STYLES` / `UISFX_CUES` and `RULES`, and a transition and accent kit (shutters, page and card flips, clicks, typing, blips, glitch+boom, riser into drop, reverse swells, whooshes, sub booms, buzzers, tape stops). Entries cut for a transition carry `pairs_with`. |
 | uisfx pack, original copy (936 UI cues, 12 styles, CC0) | `~/.creative-studio/sfx-lib/uisfx` (`PROVENANCE.md`, `SHA256SUMS`). Golden Geek's `scripts/sting.py` reads it there. |
 | Seeded procedural SFX | Content Garden: `backend/make_sfx.py` writes `assets/sfx`. Essay: `video-motion/scripts/sfx.py` writes `public/sfx`. Golden Geek: `scripts/sfx.py` and `scripts/reel_sfx.py`. |
 | Instagram music catalogue (suggestions only) | `ig_audio` table, read via `openclip_music` |
@@ -32,6 +32,10 @@ Nothing here is copied from the files it points to. If a line and its source dis
 - **guidance:** put real quiet before the line or reveal that matters, and step the level up at an act change. Use contrast, not constant density. Evidence: `craft-hub-reels` (−36 LUFS dip before the CTA; −29 and −32 before the key noir lines, then −10 at the tutorial switch).
 - **guidance:** a tonal riser into a drop; no looping one-chord "corporate" bed. Evidence: `reel-self-demonstrating-retention-edits`.
 - **guidance:** map UI sounds to moments with the Sound kit. Evidence: `golden-geek-reel-bar` ("Sound kit").
+
+### Transitions and SFX
+
+- **guidance:** one sound per visual event, one job per sound. The sound runs about as long as the effect (0.4–0.65 s), with its tail trimmed to end with it. Pairings, from the library's `pairs_with`: flash or flicker → digital blips, leading the flash slightly; glitch or stutter → glitch+boom, from the first glitched frame; wipe or slide → whoosh, peaking as the wipe completes; exposure flash or light leak → camera shutter, on the first bright frame; card or page turn → paper flip. Bass hits can sit near the voice, tonal chimes and buzzers about 9 dB under it. A riser fills a dead stretch and resolves on the payoff; leave a short silence before an impact. Never put a sound on a spoken word, and keep the CTA dry. Evidence: the owner's reference reels, studied 2026-12-12 (not yet saved in the garden).
 
 ## Retention editing
 

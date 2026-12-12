@@ -49,7 +49,8 @@ CC0 = {"name": "CC0 1.0", "url": "https://creativecommons.org/publicdomain/zero/
 OFL = {"name": "SIL OFL 1.1 (Noto Color Emoji glyph)", "url": "https://openfontlicense.org", "attribution_required": False}
 
 # (pack, filename regex, kind, categories, emotion, humor, intensity, tone, use_when, avoid_when, max seconds)
-# Files a rule doesn't match are not catalogued: mundane foley (doors, dishes, paper), gunshots, war and "kill" lines.
+# Files a rule doesn't match are not catalogued: mundane foley (doors, dishes; paper only as page/card turns), gunshots,
+# war and "kill" lines.
 RULES = [
     ("sfx", r"^boom\.wav$", "sfx", ["epic", "reveal"], "awe", "none", 3, "cinematic", "a big reveal, an aura beat, a cold stare landing", "dialogue that's still going; anything goofy", 3),
     ("sfx", r"^riser\.wav$", "sfx", ["suspense"], "tension", "none", 2, "cinematic", "the seconds before something happens", "after the payoff", 3),
@@ -116,6 +117,45 @@ RULES = [
     ("little-grunts", r".", "voice", ["reaction", "fail"], "grunt", "slapstick", 1, "meme", "a tiny struggle", "speech", 1.5),
 ]
 
+# Transition and accent kit (2026-12-12), filling gaps found in the owner's reference reels. use_when / avoid_when carry
+# their lessons: one sound per visual event, one job per sound; bass hits may sit near the voice, tonal chimes and
+# buzzers about 9 dB under it; a riser fills a dead stretch and resolves on the payoff; a short silence before an impact;
+# never on top of a spoken word, and the CTA stays dry. Transition sounds run about as long as the effect (0.4-0.65 s).
+NO_WORD = "on top of a spoken word; the CTA (keep it dry)"
+RULES += [
+    ("sfx", r"^sub_boom\.wav$", "sfx", ["epic", "reveal"], "impact", "none", 3, "cinematic", "the payoff impact, after a short silence; one hit per impact; bass can sit near the voice level", f"{NO_WORD}; comedy beats", 2),
+    ("sfx", r"^bass_hit\.wav$", "sfx", ["epic", "reveal"], "impact", "none", 2, "cinematic", "a short punch on a reveal or a hard cut, after a short silence; can sit near the voice level", f"{NO_WORD}; light comedy", 1),
+    ("sfx", r"^glitch_boom(_short)?\.wav$", "sfx", ["transition", "reveal"], "glitch", "none", 2, "cinematic", "a glitch or stutter transition: start on the first glitched frame; one per glitch", f"{NO_WORD}; calm clean cuts", 1),
+    ("sfx", r"^riser_drop(_long)?\.wav$", "sfx", ["suspense", "reveal"], "build", "none", 2, "cinematic", "a dead stretch before the payoff: place it so the drop lands on the payoff (the short silence before the drop is built in)", f"after the payoff; under a spoken punchline; {NO_WORD}", 4),
+    ("sfx", r"^reverse_(cymbal|swell)(_short)?\.wav$", "sfx", ["suspense", "transition"], "swell", "none", 1, "cinematic", "sucking into a cut or reveal: the swell ends exactly on the cut", f"{NO_WORD}; more than one per transition", 2),
+    ("sfx", r"^whoosh_(quick|snap)\.wav$", "sfx", ["transition"], "motion", "none", 1, "subtle", "a fast fly-in or snap zoom (0.1-0.3 s): one whoosh per move", f"{NO_WORD}; static shots", 1),
+    ("sfx", r"^whoosh_deep(_long)?\.wav$", "sfx", ["transition", "epic"], "weight", "none", 2, "cinematic", "a heavy push-in or a big scene change; the low end can sit near the voice level", f"{NO_WORD}; light comedy; fast cut runs", 2),
+    ("sfx", r"^(whip|swipe)\.wav$", "sfx", ["transition"], "motion", "none", 1, "subtle", "a wipe or slide transition: the whoosh peaks as the wipe completes; one per wipe", f"{NO_WORD}; plain cuts", 1),
+    ("sfx", r"^buzzer(_double)?\.wav$", "sfx", ["fail"], "wrong", "ironic", 2, "meme", "a wrong answer or a bad call shown on screen; sit it about 9 dB under the voice", f"real loss; {NO_WORD}", 1),
+    ("sfx", r"^tape_stop(_long)?\.wav$", "sfx", ["surprise", "awkward"], "halt", "deadpan", 2, "meme", "a hard 'wait, stop' freeze; cut the music bed with it", f"serious moments; {NO_WORD}", 2),
+    ("sfx", r"^data_blips(_fast)?\.wav$", "sfx", ["transition"], "digital", "none", 1, "subtle", "a flash or flicker transition: start just before the flash; sit it about 9 dB under the voice", f"{NO_WORD}; warm organic scenes", 1),
+    ("sfx", r"^processing_chirps\.wav$", "sfx", ["suspense"], "processing", "none", 1, "subtle", "a short 'computing' wait before an answer or number appears", f"after the payoff; {NO_WORD}", 1),
+    ("10-book-page-flips", r"^book_flip\.[1468]\.ogg$", "sfx", ["transition"], "turn", "none", 1, "subtle", "a page-turn or card-flip transition: the flip lasts as long as the turn", f"{NO_WORD}; plain cuts", 0.65),
+    ("54-casino-sound-effects-cards-dice-chips", r"^card-(slide-[47]|place-4|shove-3)\.ogg$", "sfx", ["transition"], "flip", "none", 1, "subtle", "a card-flip transition or a card dealt onto the screen: one per card", f"{NO_WORD}; plain cuts", 0.65),
+    ("keyboard-soundpack-1-typing-and-single-keystrokes", r"^human_vel-0(06|08|10)\.wav$", "sfx", ["reaction"], "typing", "none", 1, "subtle", "text typing onto the screen: trim it to the typing", f"{NO_WORD}", 1.2),
+    ("keyboard-soundpack-1-typing-and-single-keystrokes", r"^keypress-00[14]\.wav$", "sfx", ["reaction"], "keycap", "none", 1, "subtle", "a single key or shortcut pressed on screen", f"{NO_WORD}; typing runs (use a typing burst)", 0.3),
+    ("uisfx-mechanical", r"^typing\.mp3$", "sfx", ["reaction"], "keycap", "none", 1, "subtle", "a single mechanical keystroke on screen (60 ms)", f"{NO_WORD}; typing runs (use a typing burst)", 2),
+    ("uisfx-scifi", r"^(processing|scanning|progress-step)\.mp3$", "sfx", ["suspense"], "processing", "none", 1, "subtle", "data loading or a scan before a result appears", f"after the payoff; {NO_WORD}", 2),
+    ("interface-sounds", r"^(click_001|select_00[3-5]|toggle_00[12])\.ogg$", "sfx", ["reaction"], "click", "none", 1, "subtle", "a cursor click, a button press or a toggle on screen: one click per press", f"{NO_WORD}; as the main accent of a big moment", 1),
+    ("interface-sounds", r"^glass_00[1256]\.ogg$", "sfx", ["victory", "timing"], "correct", "none", 1, "subtle", "a right answer or a check appearing; sit it about 9 dB under the voice", f"fails; {NO_WORD}", 1.5),
+]
+# Freesound CC0 camera shutters (fetch_assets.FREESOUND): one rule per sound page
+RULES += [(slug, r".", "sfx", ["transition"], "shutter", "none", 1, "subtle", "an exposure flash or light leak: the shutter lands on the first bright frame",
+           f"{NO_WORD}; when nothing flashes", 0.65) for slug in ("freesound-520684", "freesound-376205", "freesound-87149", "freesound-539140")]
+
+# Optional `pairs_with` on an entry: the visual transitions a sound is cut for (catalogue id regex -> transitions).
+# pick() ignores it; it tells an editor which sound goes with which effect.
+TRANSITIONS = ("flash", "flicker", "glitch", "stutter", "wipe", "slide", "exposure_flash", "light_leak", "card_turn", "page_turn")
+PAIRS_WITH = {
+    r"^orig-data-blips": ["flash", "flicker"], r"^orig-glitch-boom": ["glitch", "stutter"], r"^orig-(whip|swipe)$": ["wipe", "slide"],
+    r"^freesound-": ["exposure_flash", "light_leak"], r"^54-casino-sound-ef-": ["card_turn"], r"^10-book-page-flips-": ["page_turn", "card_turn"],
+}
+
 # uisfx: CC0 UI sounds (~/.creative-studio/sfx-lib/uisfx, proof/uisfx.html), one pack per style in _downloads/uisfx-<style>/.
 # Every style ships the same 78 cue names, so a cue rule applies to each style picked below. Cues no rule matches stay out.
 # UISFX_STYLES: style -> tone (a TONE_MOMENTS key). UISFX_CUES: filename regex -> (categories, emotion, intensity, use_when, avoid_when).
@@ -129,6 +169,9 @@ UISFX_CUES: dict = {
     r"^(notification|mention)\.mp3$": (["reaction"], "light", 1, "a caption, sticker or comment card landing", "as the main accent of a big moment"),
     r"^(swipe|open|snap)\.mp3$": (["transition"], "motion", 1, "a card or panel sliding in, a cut between ideas", "mid-sentence"),
     r"^loading\.mp3$": (["suspense"], "waiting", 1, "a short wait before an answer, a build-up", "after the payoff"),
+    r"^(press|select|focus|toggle-on)\.mp3$": (["reaction"], "click", 1, "a cursor click, a button press or a toggle on screen: one click per press",
+                                               "on top of a spoken word; as the main accent of a big moment"),
+    r"^check\.mp3$": (["timing", "victory"], "confirm", 1, "a checkbox ticking or a step confirmed; sit it about 9 dB under the voice", "fails; on top of a spoken word"),
 }
 RULES += [(f"uisfx-{style}", rx, "sfx", cats, emotion, "none", inten, tone, use, avoid, 2)
           for style, tone in UISFX_STYLES.items() for rx, (cats, emotion, inten, use, avoid) in UISFX_CUES.items()]
@@ -244,7 +287,8 @@ def build() -> list[dict]:
                        "fetched": p["fetched"], "license_field": p["license_field"]}
                 lic = CC0
             seen.add(id_)
-            out.append(_entry(id_, kind, rel, cats, emotion, humor, inten, tone, use, avoid, src, lic, info))
+            pairs = [x for prx, ts in PAIRS_WITH.items() if re.search(prx, id_) for x in ts]
+            out.append(_entry(id_, kind, rel, cats, emotion, humor, inten, tone, use, avoid, src, lic, {**info, **({"pairs_with": pairs} if pairs else {})}))
     for e, (cats, inten, tone) in STICKERS.items():
         code = "-".join(f"{ord(c):x}" for c in e if ord(c) != 0xFE0F)
         out.append(_entry(f"emoji-{code}", "sticker", e, cats, "", "meme" if tone == "meme" else "none", inten, tone,
