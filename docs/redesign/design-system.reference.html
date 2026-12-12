@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Content Garden — Design system</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.ds-ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.ds-t{border-collapse:separate;border-spacing:0;overflow:clip}
+.ds-t tbody tr:last-child td,.ds-t tbody tr:last-child th{border-bottom:none}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 1320px; box-sizing: border-box; padding: 56px; background: #0F0F0E; color: #EDEDEB; font-family: 'Inter', system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 40px">
+  <header style="display: flex; align-items: flex-end; gap: 24px">
+    <div style="flex: 1">
+      <div style="font-size: 13px; color: #A3A29C">Content Garden Studio · v5</div>
+      <h1 style="margin: 4px 0 0; font-size: 34px; font-weight: 600; letter-spacing: -0.025em">Design system</h1>
+    </div>
+    <p style="margin: 0; max-width: 520px; color: #A3A29C">One font, warm greys, one indigo accent for the thing to act on. Brand colours mark identity only, always beside a name. Status colours always come with an icon and a word.</p>
+  </header>
+
+  <section style="display: flex; flex-wrap: wrap; gap: 24px">
+    <div style="flex: 1 1 600px; display: flex; flex-direction: column; gap: 14px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 600">Colour tokens · dark / light</h2>
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px">
+        <sc-for list="{{ swatches }}" as="w" hint-placeholder-count="16">
+          <div style="border-radius: 12px; border: 1px solid #2B2B29; overflow: hidden; background: #171716">
+            <div style="display: flex; height: 52px"><span style="{{ w.darkStyle }}"></span><span style="{{ w.lightStyle }}"></span></div>
+            <div style="padding: 8px 10px"><div style="font-size: 12.5px; font-weight: 600">{{ w.name }}</div><div style="font-size: 11.5px; color: #A3A29C">{{ w.hex }}</div><div style="font-size: 11.5px; color: #A3A29C">{{ w.role }}</div></div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+    <div style="flex: 1 1 420px; display: flex; flex-direction: column; gap: 14px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 600">Type · Inter, 5 steps</h2>
+      <div style="padding: 20px; border-radius: 14px; border: 1px solid #2B2B29; background: #171716; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: baseline; gap: 16px"><span style="width: 92px; font-size: 12px; color: #A3A29C">Hero 32/600</span><span style="font-size: 32px; font-weight: 600; letter-spacing: -0.02em">11 posts</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px"><span style="width: 92px; font-size: 12px; color: #A3A29C">Page 26/600</span><span style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em">2 posts are ready</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px"><span style="width: 92px; font-size: 12px; color: #A3A29C">Card 15/600</span><span style="font-size: 15px; font-weight: 600">Content pipeline</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px"><span style="width: 92px; font-size: 12px; color: #A3A29C">Body 14/400</span><span>Every post waits for your approval.</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px"><span style="width: 92px; font-size: 12px; color: #A3A29C">Meta 12.5/400</span><span style="font-size: 12.5px; color: #A3A29C">Golden Geeks · YouTube + Instagram</span></div>
+      </div>
+      <h2 style="margin: 8px 0 0; font-size: 15px; font-weight: 600">Spacing · radius · elevation</h2>
+      <div style="padding: 20px; border-radius: 14px; border: 1px solid #2B2B29; background: #171716; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; align-items: flex-end; gap: 12px">
+          <sc-for list="{{ spaces }}" as="sp" hint-placeholder-count="7"><div style="display: flex; flex-direction: column; align-items: center; gap: 6px"><span style="{{ sp.style }}"></span><span style="font-size: 11.5px; color: #A3A29C">{{ sp.v }}</span></div></sc-for>
+        </div>
+        <div style="display: flex; gap: 12px">
+          <div style="flex: 1; height: 56px; border-radius: 8px; background: #242422; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #A3A29C">8 · controls</div>
+          <div style="flex: 1; height: 56px; border-radius: 10px; background: #242422; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #A3A29C">10 · buttons</div>
+          <div style="flex: 1; height: 56px; border-radius: 14px; background: #1C1C1B; border: 1px solid #2B2B29; box-shadow: 0 1px 2px #00000066; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #A3A29C">14 · cards</div>
+          <div style="flex: 1; height: 56px; border-radius: 16px; background: #1C1C1B; box-shadow: 0 24px 64px #00000080; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #A3A29C">16 · dialogs</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <h2 style="margin: 0; font-size: 15px; font-weight: 600">Icons · 24 grid, 1.75 stroke, round caps · one meaning each</h2>
+    <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px">
+      <sc-for list="{{ icons }}" as="i" hint-placeholder-count="24">
+        <div style="padding: 14px 6px 10px; border-radius: 12px; border: 1px solid #2B2B29; background: #171716; display: flex; flex-direction: column; align-items: center; gap: 8px">
+          <svg aria-hidden="true" class="ds-ic" viewBox="0 0 24 24"><path d="{{ i.d }}"/></svg>
+          <span style="font-size: 11.5px; color: #A3A29C; text-align: center">{{ i.name }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-wrap: wrap; gap: 24px">
+    <div style="flex: 1 1 640px; display: flex; flex-direction: column; gap: 14px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 600">Components</h2>
+      <div style="padding: 20px; border-radius: 14px; border: 1px solid #2B2B29; background: #171716; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+          <button type="button" style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 10px; border: none; background: #8C90F0; color: #111110; font: inherit; font-weight: 600"><svg aria-hidden="true" class="ds-ic" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M20 6 9 17l-5-5"/></svg>Primary</button>
+          <button type="button" style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid #3A3A37; background: #1C1C1B; color: #EDEDEB; font: inherit; font-weight: 500">Secondary</button>
+          <button type="button" style="min-height: 40px; padding: 0 6px; border: none; background: none; color: #B3B6F7; font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 3px">Text link</button>
+          <button type="button" aria-label="Icon button" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid #2B2B29; background: #1C1C1B; color: #EDEDEB; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ds-ic" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+          <button type="button" disabled style="min-height: 40px; padding: 0 16px; border-radius: 10px; border: none; background: #242422; color: #A3A29C; font: inherit; font-weight: 600">Disabled</button>
+          <span role="switch" aria-checked="true" aria-label="Switch on" style="position: relative; width: 42px; height: 24px; border-radius: 99px; background: #8C90F0; display: inline-block"><span style="position: absolute; top: 3px; left: 21px; width: 18px; height: 18px; border-radius: 99px; background: #FFFFFF"></span></span>
+          <span role="switch" aria-checked="false" aria-label="Switch off" style="position: relative; width: 42px; height: 24px; border-radius: 99px; background: #3A3A37; display: inline-block"><span style="position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 99px; background: #FFFFFF"></span></span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <sc-for list="{{ pills }}" as="p" hint-placeholder-count="6">
+            <span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; background: #242422; font-size: 12.5px"><svg aria-hidden="true" class="ds-ic" viewBox="0 0 24 24" style="{{ p.iconStyle }}"><path d="{{ p.d }}"/></svg>{{ p.label }}</span>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch">
+          <div style="width: 230px; padding: 16px; border-radius: 14px; border: 1px solid #8C90F0; background: #1C1C1B; display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 10px"><span style="width: 30px; height: 30px; border-radius: 9px; background: #8C90F01F; color: #B3B6F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ds-ic" viewBox="0 0 24 24" style="width: 15px; height: 15px"><path d="M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span><span style="font-size: 12.5px; color: #A3A29C">KPI tile</span></div>
+            <div style="font-size: 30px; font-weight: 600; letter-spacing: -0.02em; line-height: 1">2 <span style="font-size: 14px; font-weight: 400; color: #A3A29C">posts</span></div>
+            <div style="height: 8px; border-radius: 99px; background: #242422"><div style="width: 52%; height: 8px; border-radius: 99px; background: #8C90F0"></div></div>
+            <div style="font-size: 12px; color: #A3A29C">Icon · label · value · one visual · one action</div>
+          </div>
+          <div style="flex: 1 1 260px; padding: 16px; border-radius: 14px; border: 1px solid #2B2B29; background: #1C1C1B; display: flex; flex-direction: column; gap: 10px">
+            <div style="font-size: 12.5px; color: #A3A29C">Chart marks</div>
+            <div style="display: flex; align-items: flex-end; gap: 10px; height: 80px; border-bottom: 1px solid #3A3A37">
+              <span style="width: 24px; height: 30%; border-radius: 4px 4px 0 0; background: #4A4A46"></span><span style="width: 24px; height: 55%; border-radius: 4px 4px 0 0; background: #8C90F0"></span><span style="width: 24px; height: 20%; border-radius: 4px 4px 0 0; background: #4A4A46"></span><span style="width: 24px; height: 90%; border-radius: 4px 4px 0 0; background: #4A4A46"></span>
+            </div>
+            <div style="font-size: 12px; color: #A3A29C">24 px max bar, 4 px rounded end, grey by default, accent only on the bar that needs action. Tooltip on hover and focus. Table view on every chart.</div>
+          </div>
+          <div style="flex: 1 1 200px; padding: 16px; border-radius: 14px; border: 1px solid #2B2B29; background: #1C1C1B; display: flex; flex-direction: column; gap: 10px">
+            <div style="font-size: 12.5px; color: #A3A29C">Brand identity</div>
+            <sc-for list="{{ brands }}" as="b" hint-placeholder-count="4"><div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><span style="{{ b.dot }}"></span>{{ b.name }}</div></sc-for>
+            <div style="font-size: 12px; color: #A3A29C">Colour-blind checked in both themes</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div style="flex: 1 1 520px; display: flex; flex-direction: column; gap: 14px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 600">Motion</h2>
+      <div style="border-radius: 14px; border: 1px solid #2B2B29; background: #171716; overflow: hidden">
+        <table class="ds-t" style="width: 100%; font-size: 13px">
+          <thead><tr>
+            <th scope="col" style="width: 34%; text-align: left; font-weight: 500; color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Moment</th>
+            <th scope="col" style="width: 22%; text-align: left; font-weight: 500; color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Duration</th>
+            <th scope="col" style="width: 44%; text-align: left; font-weight: 500; color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">How</th>
+          </tr></thead>
+          <tbody>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Page change</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">380 ms skeleton, 320 ms in</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Skeleton, then fade + 6 px rise</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Cards</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">420 ms, 50 ms stagger</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Rise in order, top to bottom</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Charts</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">750 ms, 60 ms stagger</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Bars grow from the baseline, rings sweep</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Menus, dialogs</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">200 ms</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Pop: fade + 4 px drop, slight overshoot</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Sidebar collapse</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">280 ms</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Width eases; labels become tooltips</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Press</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">100 ms</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Scale to 0.97, brighten on hover</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Feedback</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">4.5 s toast</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Every change confirms, most offer Undo</td></tr>
+            <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 10px 14px; border-bottom: 1px solid #2B2B29">Reduced motion</th><td style="padding: 10px 14px; border-bottom: 1px solid #2B2B29">0 ms</td><td style="color: #A3A29C; padding: 10px 14px; border-bottom: 1px solid #2B2B29">All movement off, colour changes stay</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const sw = (name, d, l, role) => ({ name: name, hex: d + ' / ' + l, role: role, darkStyle: 'flex: 1; background: ' + d + ';', lightStyle: 'flex: 1; background: ' + l + ';' });
+    const I = [
+      ['Home', 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z'], ['Content', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+      ['Approval', 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'], ['Calendar', 'M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'],
+      ['Analytics', 'M3 3v18h18M7 16v-4M12 16V8M17 16v-7'], ['Automations', 'M13 2 3 14h9l-1 8 10-12h-9z'], ['Library', 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5V21h16'], ['Channels', 'M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M12 12h.01'],
+      ['Settings', 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'], ['Create', 'M12 5v14M5 12h14'], ['Search', 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3'], ['Alerts', 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0'],
+      ['Idea', 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z'], ['Draft', 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'], ['Scheduled', 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2'], ['Uploaded', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12'],
+      ['Published', 'M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3'], ['Warning', 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01'], ['Research', 'M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3'], ['Trending', 'M22 7l-8.5 8.5-5-5L2 17M16 7h6v6'],
+      ['Reel', 'M15 10l5-3v10l-5-3zM3 6h12v12H3z'], ['Carousel', 'M3 5h14v14H3zM21 7v12a2 2 0 0 1-2 2H7'], ['Music', 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'], ['Nightly', 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z']
+    ];
+    return {
+      swatches: [
+        sw('Background', '#0F0F0E', '#F5F5F2', 'App plane'), sw('Panel', '#171716', '#FBFBF9', 'Main area'), sw('Card', '#1C1C1B', '#FFFFFF', 'Surfaces'), sw('Line', '#2B2B29', '#E6E6E1', 'Hairlines'),
+        sw('Text', '#EDEDEB', '#1C1C1A', 'Primary ink'), sw('Muted', '#A3A29C', '#64635C', 'Secondary ink, AA'), sw('Accent', '#8C90F0', '#4B4FD1', 'The one action'), sw('Bar', '#4A4A46', '#B5B4AC', 'De-emphasised data'),
+        sw('Golden Geeks', '#338ced', '#257de0', 'Brand 1'), sw('Okapi Gamer', '#e76624', '#f47230', 'Brand 2'), sw('The Aware One', '#00a888', '#00b894', 'Brand 3'), sw('Chilled Clips', '#d28e05', '#f2a600', 'Brand 4'),
+        sw('Good', '#0aac23', '#0aac23', 'Status + icon'), sw('Warning', '#fbb315', '#fbb315', 'Status + icon'), sw('Critical', '#eb6263', '#dc3c3d', 'Status + icon'), sw('Thumb', '#262624', '#ECECE8', 'Media placeholders')
+      ],
+      spaces: [4, 8, 12, 16, 20, 28, 40].map((v) => ({ v: v, style: 'display: block; width: ' + v + 'px; height: ' + v + 'px; border-radius: 3px; background: #8C90F0;' })),
+      icons: I.map((x) => ({ name: x[0], d: x[1] })),
+      pills: [
+        { label: 'Idea', d: I[12][1], iconStyle: 'width: 14px; height: 14px; color: #A3A29C;' },
+        { label: 'Draft', d: I[13][1], iconStyle: 'width: 14px; height: 14px; color: #A3A29C;' },
+        { label: 'Needs approval', d: I[2][1], iconStyle: 'width: 14px; height: 14px; color: #B3B6F7;' },
+        { label: 'Scheduled', d: I[14][1], iconStyle: 'width: 14px; height: 14px; color: #B3B6F7;' },
+        { label: 'Published', d: I[16][1], iconStyle: 'width: 14px; height: 14px; color: #0aac23;' },
+        { label: 'Needs a fix', d: I[17][1], iconStyle: 'width: 14px; height: 14px; color: #fbb315;' }
+      ],
+      brands: [['Golden Geeks', '#338ced'], ['Okapi Gamer', '#e76624'], ['The Aware One', '#00a888'], ['Chilled Clips', '#d28e05']].map((b) => ({ name: b[0], dot: 'width: 10px; height: 10px; border-radius: 99px; background: ' + b[1] + ';' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -28,7 +28,10 @@ async def get_clip_suggestions(
     api_key: str,
     model: str,
     video_duration: float,
-    progress_callback: Optional[Callable[[str, float, str], None]] = None
+    progress_callback: Optional[Callable[[str, float, str], None]] = None,
+    strategy=None,
+    signals: Optional[list[dict]] = None,
+    learned: str = "",
 ) -> list[dict]:
     """
     Map-Reduce approach to stay under TPM limits.
@@ -52,6 +55,8 @@ async def get_clip_suggestions(
 
     # Step 1 — Split into chunks of max 8 minutes each (larger chunks = fewer API calls)
     chunks = _chunk_transcript(transcript, chunk_minutes=8)
+    if strategy is not None and strategy.pick_brief:
+        return await _strategy_picks(chunks, video_duration, provider, api_key, model, strategy, signals or [], progress, learned)
 
     logger.info(f"Split transcript into {len(chunks)} chunks for processing")
 
@@ -123,6 +128,58 @@ def _rank_locally(candidates: list[dict], limit: int = 10) -> list[dict]:
     return sorted(picked, key=lambda c: c["start"])
 
 
+async def _strategy_picks(chunks, video_duration, provider, api_key, model, strategy, signals, progress, learned: str = "") -> list[dict]:
+    """
+    Moment-first picking for a strategy with its own brief. The model scores each moment on the strategy's
+    dimensions; the ranking and threshold happen in code (strategies.select), not in a second LLM pass.
+    """
+    import strategies  # local: llm stays importable without it
+    found: list[dict] = []
+    for i, chunk in enumerate(chunks):
+        progress("analyzing", 55 + (i / len(chunks) * 18), f"Looking for moments in part {i+1} of {len(chunks)}...")
+        lo, hi = chunk[0]["start"], chunk[-1]["end"]
+        events = [e for e in signals if lo <= e["t"] <= hi]
+        raw = await _call_provider_with_retry(provider, api_key, model, _build_moment_prompt(chunk, events, strategy, learned))
+        found.extend(_parse_llm_json(raw))
+    lo_len, hi_len = strategy.length
+    fitted = _filter_suggestions(found, video_duration, min_dur=3, target_min=lo_len, target_max=hi_len)
+    strategies.select(strategy, fitted)  # scores every pick and flags the ones to render ("selected")
+    return sorted(fitted, key=lambda s: s["start"])  # the whole pool; the caller renders the selected ones
+
+
+def _build_moment_prompt(chunk: list[dict], events: list[dict], strategy, learned: str = "") -> str:
+    dims = ", ".join(f'"{k}"' for k in strategy.score_weights)
+    ev = "\n".join(f"[{e['t']:.1f}s] {e['kind']}" for e in events) or "(none detected)"
+    lo, hi = strategy.length
+    lesson = f"\nWHAT HAS WORKED ON THIS CHANNEL (measured, use it as a tie-breaker, not a rule):\n{learned}\n" if learned else ""
+    return f"""{strategy.pick_brief}
+{lesson}
+This section runs from {chunk[0]['start']:.0f}s to {chunk[-1]['end']:.0f}s. Timestamps are plain seconds.
+
+AUDIO AND PICTURE EVENTS (detected automatically; non-verbal moments live here):
+{ev}
+
+TRANSCRIPT (may be sparse or missing for non-verbal moments):
+{_format_transcript(chunk)}
+
+Rules:
+- 0 to 5 moments. Score honestly: every moment you list is ranked, and only the strongest get made.
+- Each clip is {lo}-{hi} seconds: from just before the moment to just after its payoff.
+- Score each moment 1-10 on {dims}. Be strict: 7+ means you would replay it.
+- "context" = understandable with no explanation. "replay" = people would watch it twice or share it.
+- "moment_type" is one of: aura, calm_before_chaos, cinematic, cold, unexpected, gaming, satisfying, atmospheric.
+- "reason" says in one sentence WHY the moment is interesting (not what happens).
+- "hook": 3-6 words that make someone stay, without spoiling the payoff or inventing context.
+- Title: short, natural, curiosity-driven, at most one emoji, no fake context, no streamer name unless it matters.
+- No profanity or slurs.
+
+Return ONLY a JSON array:
+[{{"start": <float>, "end": <float>, "moment_type": "<type>", "reason": "<why>", "hook": "<3-6 words>",
+  "scores": {{{", ".join(f'"{k}": <1-10>' for k in strategy.score_weights)}}},
+  "title": "<title>", "description": "<1-2 sentences about the moment>", "hashtags": ["#tag"], "tags": ["keyword"]}}]
+If nothing is worth clipping return []"""
+
+
 def _chunk_transcript(
     transcript: list[dict],
     chunk_minutes: int = 3
@@ -187,11 +244,9 @@ def _format_transcript(segments: list[dict]) -> str:
         text = seg['text'].strip()
         if not text:
             continue
-        start_m = int(seg['start'] // 60)
-        start_s = int(seg['start'] % 60)
-        end_m = int(seg['end'] // 60)
-        end_s = int(seg['end'] % 60)
-        lines.append(f"[{start_m:02d}:{start_s:02d}-{end_m:02d}:{end_s:02d}] {text}")
+        # Plain seconds, the unit the prompts ask for: shown mm:ss, local models
+        # answer in mm.ss (3:29 -> 3.29), producing ~1s clips that validation drops.
+        lines.append(f"[{seg['start']:.1f}s-{seg['end']:.1f}s] {text}")
     return "\n".join(lines)
 
 
@@ -205,7 +260,9 @@ def _format_candidates(candidates: list[dict]) -> str:
         start_s = int(c['start'] % 60)
         end_m = int(c['end'] // 60)
         end_s = int(c['end'] % 60)
-        lines.append(f"{i+1}. [{start_m:02d}:{start_s:02d}-{end_m:02d}:{end_s:02d}] \"{c.get('title','')}\" score:{c.get('viral_score',0)} | {c.get('reason','')}")
+        # Seconds alongside mm:ss: the reduce prompt asks for float seconds, and with
+        # only mm:ss shown local models echo minutes back (e.g. 12.3), zeroing durations.
+        lines.append(f"{i+1}. [{start_m:02d}:{start_s:02d}-{end_m:02d}:{end_s:02d}] start={c['start']:.1f}s end={c['end']:.1f}s \"{c.get('title','')}\" score:{c.get('viral_score',0)} | {c.get('reason','')}")
     return "\n".join(lines)
 
 
@@ -215,7 +272,7 @@ def _validate_suggestions(
 ) -> list[dict]:
     """
     Final validation pass on all suggestions.
-    Tries strict 60-80s first; if nothing survives, falls back to lenient (15s+).
+    Keeps picks of 5s+, padded/trimmed to 60-80s, without overlaps.
     """
     logger.info(f"RAW LLM SUGGESTIONS RECEIVED FOR VALIDATION ({len(suggestions)} clips): {suggestions}")
 
@@ -223,23 +280,12 @@ def _validate_suggestions(
         logger.warning("No suggestions received from LLM at all")
         return []
 
-    # --- First pass: strict 60-80s ---
-    strict = _filter_suggestions(suggestions, video_duration, min_dur=45, target_min=60, target_max=80)
-
-    if strict:
-        logger.info(f"Strict validation kept {len(strict)} clips")
-        return strict
-
-    # --- Fallback: lenient, accept anything 15s+ and extend short ones to 60s ---
-    logger.warning("Strict 60-80s validation returned 0 clips — falling back to lenient mode")
-    lenient = _filter_suggestions(suggestions, video_duration, min_dur=15, target_min=60, target_max=90)
-
-    if lenient:
-        logger.info(f"Lenient validation kept {len(lenient)} clips")
-    else:
-        logger.warning("No valid clips survived even lenient validation")
-
-    return lenient
+    # One pass: keep every pick of 5s+, pad short ones to 60s around the moment, trim past 80s.
+    # (A strict-first pass used to return early whenever ANY pick was 45s+, discarding all the
+    # shorter picks — which is most of them, since local models pick 10-25s moments.)
+    kept = _filter_suggestions(suggestions, video_duration, min_dur=5, target_min=60, target_max=80)
+    logger.info(f"Validation kept {len(kept)} of {len(suggestions)} clips")
+    return kept
 
 
 def _filter_suggestions(
@@ -275,10 +321,18 @@ def _filter_suggestions(
             logger.warning(f"Dropping clip - too short ({dur:.1f}s < {min_dur}s): {s.get('title')}")
             continue
         if dur < target_min:
-            # Try to extend
-            s["end"] = min(s["start"] + target_min, video_duration)
+            # Models pick the moment, not the minute around it: pad ~40% before (build-up) and
+            # ~60% after (reaction), shifting the window when it hits either end of the video.
+            pad = target_min - dur
+            start = s["start"] - pad * 0.4
+            end = s["end"] + pad * 0.6
+            if start < 0:
+                end, start = end - start, 0.0
+            if end > video_duration:
+                start, end = max(0.0, start - (end - video_duration)), video_duration
+            s["start"], s["end"] = start, end
             dur = s["end"] - s["start"]
-            logger.info(f"Extended short clip to {dur:.1f}s: {s.get('title')}")
+            logger.info(f"Padded short clip to {dur:.1f}s around the moment: {s.get('title')}")
         if dur > target_max:
             s["end"] = s["start"] + target_max
             dur = target_max
@@ -286,17 +340,12 @@ def _filter_suggestions(
 
         valid.append(s)
 
-    valid.sort(key=lambda x: x["start"])
-
-    # Remove overlaps
-    non_overlapping = []
-    last_end = -1.0
-    for s in valid:
-        if s["start"] >= last_end:
-            non_overlapping.append(s)
-            last_end = s["end"]
-
-    return non_overlapping
+    # Remove overlaps, keeping the higher-scored clip of any overlapping pair
+    kept: list[dict] = []
+    for s in sorted(valid, key=lambda x: -x.get("viral_score", 0)):
+        if all(s["end"] <= k["start"] or s["start"] >= k["end"] for k in kept):
+            kept.append(s)
+    return sorted(kept, key=lambda x: x["start"])
 
 
 def _build_chunk_prompt(chunk: list[dict], chunk_index: int, total_chunks: int) -> str:
@@ -311,13 +360,17 @@ This section covers timestamps from {chunk_start:.0f}s to {chunk_end:.0f}s.
 Find the 3-5 BEST moments in this section suitable for viral short clips.
 
 Rules:
-- Each clip MUST be between 60 and 80 seconds long. This is STRICT — no shorter, no longer.
+- Each clip MUST be between 60 and 80 seconds long: end minus start is 60 to 80. This is STRICT.
+  Example: a moment starting at 312.0 ends between 372.0 and 392.0. If the funny/key moment itself is
+  short, widen the clip to include its build-up before and the reaction after until it reaches 60 seconds.
 - Clips MUST stay within this section's bounds: {chunk_start:.0f}s to {chunk_end:.0f}s
 - Must start and end at natural speech boundaries
 - Only pick genuinely strong moments
 - You MUST return at least 2-3 clips for this section so we have enough options
 - Make sure "start" and "end" are float numbers of seconds
 - Generate a catchy, clickbait-style title for each clip (max 8 words)
+- Generate a natural 1-2 sentence description saying what happens in the clip, written for viewers
+- No profanity, slurs or explicit words in the title or description, even if the transcript has them
 - Generate 3-5 relevant hashtags for social media (e.g. #motivation #viral)
 - Generate 3-5 SEO tags/keywords (single words or short phrases)
 
@@ -331,6 +384,7 @@ Return ONLY JSON array:
     "end": <float seconds>,
     "title": "<catchy clickbait title, max 8 words>",
     "reason": "<one sentence>",
+    "description": "<1-2 sentences for viewers>",
     "viral_score": <1-10>,
     "hashtags": ["#tag1", "#tag2", "#tag3"],
     "tags": ["keyword1", "keyword2", "keyword3"]
@@ -354,7 +408,7 @@ Rules:
 - Sort by start time ascending
 - "start" and "end" must be float numbers of seconds
 - Adjust start/end timestamps if needed to ensure each clip is 60-80 seconds
-- Keep the existing title, reason, viral_score, hashtags, and tags from candidates
+- Keep the existing title, reason, description, viral_score, hashtags, and tags from candidates
 
 Return ONLY the selected candidates as JSON array in the exact same format. Do not remove any fields.
 [
@@ -363,6 +417,7 @@ Return ONLY the selected candidates as JSON array in the exact same format. Do n
     "end": <float seconds>,
     "title": "<catchy clickbait title, max 8 words>",
     "reason": "<one sentence>",
+    "description": "<1-2 sentences for viewers>",
     "viral_score": <1-10>,
     "hashtags": ["#tag1", "#tag2", "#tag3"],
     "tags": ["keyword1", "keyword2", "keyword3"]
@@ -610,13 +665,18 @@ async def _call_gemini(prompt: str, api_key: str, model: str) -> str:
 
 async def _call_ollama(prompt: str, api_key: str, model: str) -> str:
     model = model or "llama3"
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    # Local models are slower than hosted APIs; reasoning models (qwen3) must not
+    # think, or their bracket-laden reasoning breaks _parse_llm_json. Default
+    # num_ctx (4096) truncates an 8-minute transcript chunk.
+    async with httpx.AsyncClient(timeout=600.0) as client:
         resp = await client.post(
             "http://localhost:11434/api/generate",
             json={
                 "model": model,
                 "prompt": prompt,
                 "stream": False,
+                "think": False,
+                "options": {"num_ctx": 16384},
             },
         )
         resp.raise_for_status()
@@ -697,9 +757,15 @@ def _parse_llm_json(raw: str) -> list[dict]:
                 "end": float(item["end"]),
                 "title": str(item["title"]),
                 "reason": str(item.get("reason", "")),
+                "description": str(item.get("description", "")),
                 "viral_score": int(item.get("viral_score", 5)),
                 "hashtags": hashtags,
                 "tags": tags,
+                # strategy picks (moment-first) carry per-dimension scores and a classification
+                **({"scores": {str(k): float(v) for k, v in item["scores"].items() if isinstance(v, (int, float))}}
+                   if isinstance(item.get("scores"), dict) else {}),
+                **({"moment_type": str(item["moment_type"])} if item.get("moment_type") else {}),
+                **({"hook": str(item["hook"])} if item.get("hook") else {}),
             })
         except (ValueError, TypeError):
             logger.warning("Skipping suggestion with bad types: %s", item)

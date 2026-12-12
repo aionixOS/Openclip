@@ -1,0 +1,7 @@
+{
+  "name": "IShowSpeed",
+  "channel_id": "UCWsDFcIhY2DBi3GB5uykGXA",
+  "url": "https://www.youtube.com/channel/UCWsDFcIhY2DBi3GB5uykGXA",
+  "title_filter": "gta|grand theft",
+  "settings": {"llm_provider": "ollama", "llm_model": "qwen3:8b", "caption_style": "viral_word"}
+}

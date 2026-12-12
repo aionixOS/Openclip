@@ -53,7 +53,7 @@ export function ClipCard({ clip, baseUrl }: ClipCardProps) {
             <div className="p-4 flex flex-col justify-between flex-1">
                 <div>
                     <h3 className="font-semibold text-[var(--foreground)] line-clamp-1 mb-1" title={clip.title || ""}>
-                        {clip.title || `Clip from ${formatDuration(clip.start_time)} to ${formatDuration(clip.end_time)}`}
+                        {clip.title || `Petal from ${formatDuration(clip.start_time)} to ${formatDuration(clip.end_time)}`}
                     </h3>
 
                     {clip.viral_score !== undefined && (
@@ -99,7 +99,7 @@ export function ClipCard({ clip, baseUrl }: ClipCardProps) {
                         target="_blank"
                         rel="noreferrer"
                         className="flex-1 inline-flex items-center justify-center gap-2 rounded-sm bg-[var(--accent)]/10 text-[var(--accent)] hover:bg-[var(--accent)]/20 px-3 py-2 text-sm font-medium transition-colors"
-                        title="Play Clip"
+                        title="Play Petal"
                     >
                         <PlayCircle className="h-4 w-4" />
                         Preview
@@ -108,7 +108,7 @@ export function ClipCard({ clip, baseUrl }: ClipCardProps) {
                         href={`${baseUrl}${clip.file_path}`}
                         download
                         className="flex-1 inline-flex items-center justify-center gap-2 rounded-sm bg-[var(--surface)] border border-[var(--border)] hover:bg-gray-800 text-[var(--foreground)] px-3 py-2 text-sm font-medium transition-colors"
-                        title="Download Clip"
+                        title="Download Petal"
                     >
                         <Download className="h-4 w-4" />
                         Save

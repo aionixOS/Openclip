@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { ProgressUpdate } from "./types";
+import { getApiBaseUrl } from "./api";
 
 export interface ProgressState extends ProgressUpdate {
     connected: boolean;
@@ -36,12 +37,8 @@ export function useProjectProgress(projectId: string | null, runKey = 0): Progre
         setLogs([]);
 
         let isMounted = true;
-        const host = window.location.hostname;
-        const isReplit = host !== 'localhost' && host !== '127.0.0.1';
-        const wsBase = isReplit
-            ? `wss://${host.replace(/^(\d+)-/, '8000-')}`
-            : 'ws://localhost:8000';
-        const WS_URL = `${wsBase}/ws/progress/${projectId}`;
+        // Same backend as every HTTP call (honours NEXT_PUBLIC_API_URL); http→ws, https→wss
+        const WS_URL = `${getApiBaseUrl().replace(/^http/, 'ws')}/ws/progress/${projectId}`;
 
         const connect = () => {
             if (!isMounted) return;

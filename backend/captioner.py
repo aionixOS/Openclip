@@ -7,7 +7,52 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
+FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "fonts")  # OFL fonts, see its README
+
+
+def ass_filter(ass_path: str) -> str:
+    """ffmpeg `ass` filter for a caption file, with the bundled fonts available to libass."""
+    esc = lambda p: os.path.abspath(p).replace("\\", "/").replace(":", "\\:")
+    return f"ass='{esc(ass_path)}':fontsdir='{esc(FONTS_DIR)}'"
+
+
 CAPTION_STYLES: Dict[str, Dict[str, Any]] = {
+  "moment": {
+    # Chilled Clips: calmer than punch, the spoken word softly highlighted, low enough to keep the scene clear
+    "name": "Moment",
+    "font": "Montserrat Black",
+    "fontsize": 70,
+    "primary_color": "&H00FFFFFF",
+    "outline_color": "&H00000000",
+    "outline_width": 5,
+    "shadow": 2,
+    "shadow_color": "&H66000000",
+    "background": False,
+    "animation": "highlight",
+    "max_chars_per_line": 22,
+    "highlight_color": "&H0070E0FF",  # BGR: soft warm yellow
+    "uppercase": False
+  },
+  "punch": {
+    # What the top GTA 6 streamer Shorts do: 1-2 big condensed words at a time on the panel seam,
+    # thick black outline, the spoken word in yellow, each group popping in.
+    "name": "Punch",
+    "font": "Anton",
+    "fontsize": 128,
+    "primary_color": "&H00FFFFFF",
+    "outline_color": "&H00000000",
+    "outline_width": 9,
+    "shadow": 3,
+    "shadow_color": "&H66000000",
+    "background": False,
+    "animation": "punch",
+    "max_chars_per_line": 12,
+    "highlight_color": "&H0000E5FF",  # ASS is BGR: warm yellow
+    "highlight_cycle": ["&H0000E5FF", "&H0066FF33", "&H003C3CFF", "&H00FFE11A"],  # yellow, green, red, cyan: a new colour per group
+    "uppercase": True,
+    "letter_spacing": 1,
+    "pos_y": 1030
+  },
   "classic_white": {
     "name": "Classic White",
     "font": "Arial-Bold",
@@ -393,6 +438,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"Default,,0,0,0,,{text}\n"
                 )
 
+        elif animation == 'punch':
+            # The whole group (1-2 words), the spoken word highlighted; the group pops in on its first word
+            words = [w['word'].upper() for w in group['words']]
+            y = style.get('pos_y', 1500)
+            cycle = style.get('highlight_cycle') or [highlight]
+            hl = cycle[g_idx % len(cycle)]
+            for i, word_data in enumerate(group['words']):
+                start_time = float(word_data['start'])
+                if i + 1 < len(group['words']):
+                    end_time = float(group['words'][i + 1]['start'])
+                else:
+                    end_time = float(group['end'])
+                    if g_idx + 1 < len(groups):
+                        next_words: list = groups[g_idx + 1].get('words', [])
+                        if next_words:
+                            end_time = min(end_time, float(next_words[0]['start']))
+                    end_time = min(end_time, start_time + 0.6)
+                pop = "\\fscx70\\fscy70\\t(0,90,\\fscx112\\fscy112)\\t(90,170,\\fscx100\\fscy100)" if i == 0 else ""
+                parts = [f"{{\\1c{hl}&}}{w}{{\\1c{primary}&}}" if j == i else w for j, w in enumerate(words)]
+                lines.append(f"Dialogue: 0,{seconds_to_ass(start_time)},{seconds_to_ass(end_time)},Default,,0,0,0,,"
+                             f"{{\\pos(540,{y}){pop}}}{' '.join(parts)}\n")
+
         elif animation == 'one_word':
             # Show each word ALONE (not building up)
             for i, word_data in enumerate(group['words']):
@@ -426,11 +493,10 @@ async def _burn_ass_to_video(input_path: str, ass_path: str, output_path: str) -
     # Use backward slash since windows? But ffmpeg filters often require forward slashes for paths on Windows
     # to avoid escaping issues. Or we can use relative paths if we set cwd.
     # Let's fix the path for ffmpeg filter: replace \ with / and escape : as \:
-    safe_ass_path = ass_path.replace("\\", "/").replace(":", "\\:")
     ffmpeg_path = ffbin.ffmpeg()
     cmd = [
         ffmpeg_path, "-i", input_path,
-        "-vf", f"ass='{safe_ass_path}'",
+        "-vf", ass_filter(ass_path),
         "-c:a", "copy",
         output_path, "-y"
     ]
@@ -446,6 +512,19 @@ async def _burn_ass_to_video(input_path: str, ass_path: str, output_path: str) -
             f"Caption burn failed: {stderr_output}"
         )
 
+def write_ass(full_transcript: List[Dict[str, Any]], clip_start: float, clip_end: float, style_key: str, ass_path: str) -> bool:
+    """Write the clip's caption ASS file (times relative to clip start). False when there's nothing to caption."""
+    style = CAPTION_STYLES.get(style_key, CAPTION_STYLES['classic_white'])
+    clip_segments = _extract_clip_segments(full_transcript, clip_start, clip_end)
+    if not clip_segments:
+        return False
+    groups = _build_caption_groups(clip_segments, int(style['max_chars_per_line']))
+    if style['animation'] in ['word_by_word', 'highlight', 'one_word', 'punch']:
+        groups = _add_word_timing(groups)
+    _write_ass_file(ass_path, groups, style)
+    return True
+
+
 async def burn_captions(video_path: str, full_transcript: List[Dict[str, Any]], clip_start: float, clip_end: float, style_key: str) -> str:
     style = CAPTION_STYLES.get(style_key, CAPTION_STYLES['classic_white'])
 
@@ -460,7 +539,7 @@ async def burn_captions(video_path: str, full_transcript: List[Dict[str, Any]], 
     caption_groups = _build_caption_groups(clip_segments, max_chars)
 
     # Step 3 — Generate word timing if animation needs it
-    if style['animation'] in ['word_by_word', 'highlight', 'one_word']:
+    if style['animation'] in ['word_by_word', 'highlight', 'one_word', 'punch']:
         caption_groups = _add_word_timing(caption_groups)
 
     # Step 4 — Build ASS file

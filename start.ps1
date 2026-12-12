@@ -59,7 +59,7 @@ Write-Host "Starting backend server..."
 $backendDir = Join-Path $PSScriptRoot 'backend'
 New-Item -ItemType Directory -Force -Path (Join-Path $backendDir 'bin') | Out-Null
 $backend = Start-Process -FilePath $venvPython `
-    -ArgumentList '-m', 'uvicorn', 'api:app', '--reload', '--port', '8000',
+    -ArgumentList '-m', 'uvicorn', 'api:app', '--reload', '--host', '127.0.0.1', '--port', '8000',
         '--reload-exclude', "`"$(Join-Path $backendDir '.venv')`"",
         '--reload-exclude', "`"$(Join-Path $backendDir 'bin')`"" `
     -WorkingDirectory (Join-Path $PSScriptRoot 'backend') `

@@ -41,6 +41,9 @@ fi
 # ==========================================
 # Check dependencies
 # ==========================================
+# Caption burn-in needs libass; Homebrew's ffmpeg-full has it (keg-only, so not on PATH)
+[ -d /opt/homebrew/opt/ffmpeg-full/bin ] && export PATH="/opt/homebrew/opt/ffmpeg-full/bin:$PATH"
+
 if ! command -v yt-dlp &> /dev/null; then
     echo -e "${YELLOW}Warning:${NC} yt-dlp not found. Video downloads will fail."
     echo "  Install: pip install yt-dlp"
@@ -71,7 +74,7 @@ fi
 # doesn't exist, so make sure bin exists.
 mkdir -p bin
 BACKEND_ABS="$(pwd -W 2>/dev/null || pwd)"
-python -m uvicorn api:app --reload --port 8000 \
+python -m uvicorn api:app --reload --host 127.0.0.1 --port 8000 \
     --reload-exclude "$BACKEND_ABS/.venv" \
     --reload-exclude "$BACKEND_ABS/bin" &
 BACKEND_PID=$!

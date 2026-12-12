@@ -10,29 +10,33 @@ function getBaseUrl(): string {
     return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 }
 
+// Every backend call carries the login cookie and the CSRF header the backend requires on cookie-authenticated requests.
+export function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set('X-OpenClip-CSRF', '1');
+    return fetch(url, { ...init, credentials: 'include', headers });
+}
+
 export function getApiBaseUrl(): string {
     return getBaseUrl();
 }
 
+// Failures throw: an unreachable backend must read as an error, not as "no projects" or as default settings
+// (a Settings page that loaded defaults would save them over the real ones).
 export const getProjects = async (): Promise<Project[]> => {
-    try {
-        const res = await fetch(`${getBaseUrl()}/api/projects`, { cache: 'no-store' });
-        if (!res.ok) return [];
-        return res.json();
-    } catch {
-        // Backend not running or network error - return empty array
-        return [];
-    }
+    const res = await apiFetch(`${getBaseUrl()}/api/projects`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
 };
 
 export const getProject = async (id: string): Promise<Project & { clips: Clip[] }> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects/${id}`, { cache: 'no-store' });
+    const res = await apiFetch(`${getBaseUrl()}/api/projects/${id}`, { cache: 'no-store' });
     if (!res.ok) throw new Error("Project not found");
     return res.json();
 };
 
 export const createProject = async (youtube_url: string): Promise<{ project_id: string }> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/projects`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json'
@@ -45,47 +49,27 @@ export const createProject = async (youtube_url: string): Promise<{ project_id: 
 
 /** Run a failed or interrupted project again; finished steps are reused. */
 export const retryProject = async (id: string): Promise<void> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects/${id}/retry`, { method: 'POST' });
+    const res = await apiFetch(`${getBaseUrl()}/api/projects/${id}/retry`, { method: 'POST' });
     if (!res.ok && res.status !== 409) throw new Error("Failed to retry project");
 };
 
 export const deleteProject = async (id: string): Promise<void> => {
-    const res = await fetch(`${getBaseUrl()}/api/projects/${id}`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/projects/${id}`, {
         method: 'DELETE'
     });
     if (!res.ok) throw new Error("Failed to delete project");
 };
 
 export async function getSettings(): Promise<Settings> {
-    try {
-        const res = await fetch(`${getBaseUrl()}/api/settings`);
-        if (!res.ok) {
-            // Return default settings if backend returns error
-            return {
-                llm_provider: "openai",
-                llm_model: "gpt-4o",
-                whisper_model: "base",
-                caption_style: "viral_word",
-                has_api_key: false
-            };
-        }
-        return res.json();
-    } catch {
-        // Backend not running - return default settings
-        return {
-            llm_provider: "openai",
-            llm_model: "gpt-4o",
-            whisper_model: "base",
-            caption_style: "viral_word",
-            has_api_key: false
-        };
-    }
+    const res = await apiFetch(`${getBaseUrl()}/api/settings`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
 }
 
 export async function saveSettings(
     settings: Partial<Settings> & { llm_api_key?: string }
 ): Promise<void> {
-    const res = await fetch(`${getBaseUrl()}/api/settings`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/settings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings)
@@ -95,7 +79,7 @@ export async function saveSettings(
 
 export async function getCaptionStyles(): Promise<CaptionStyle[]> {
     try {
-        const res = await fetch(`${getBaseUrl()}/api/caption-styles`);
+        const res = await apiFetch(`${getBaseUrl()}/api/caption-styles`);
         if (res.ok) return res.json();
     } catch {
     }
@@ -134,7 +118,7 @@ export async function getCaptionStyles(): Promise<CaptionStyle[]> {
 /** Which requirements are installed. Returns null if the backend isn't reachable. */
 export async function getSystemHealth(): Promise<SystemHealth | null> {
     try {
-        const res = await fetch(`${getBaseUrl()}/api/health`, { cache: 'no-store' });
+        const res = await apiFetch(`${getBaseUrl()}/api/health`, { cache: 'no-store' });
         if (!res.ok) return null;
         return res.json();
     } catch {
@@ -144,7 +128,7 @@ export async function getSystemHealth(): Promise<SystemHealth | null> {
 
 /** Start installing everything that's missing. */
 export async function startSystemInstall(): Promise<InstallJob> {
-    const res = await fetch(`${getBaseUrl()}/api/system/install`, {
+    const res = await apiFetch(`${getBaseUrl()}/api/system/install`, {
         method: 'POST',
         // Custom header: the backend only accepts installs from the local app
         headers: { 'X-OpenClip-Install': '1' },
@@ -155,7 +139,7 @@ export async function startSystemInstall(): Promise<InstallJob> {
 }
 
 export async function getInstallProgress(): Promise<InstallJob> {
-    const res = await fetch(`${getBaseUrl()}/api/system/install`, { cache: 'no-store' });
+    const res = await apiFetch(`${getBaseUrl()}/api/system/install`, { cache: 'no-store' });
     if (!res.ok) throw new Error('Could not read install progress');
     return res.json();
 }

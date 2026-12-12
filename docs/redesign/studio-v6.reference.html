@@ -1,0 +1,1261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Content Garden Studio — v6</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.v5{--bg:#0F0F0E;--side:#0F0F0E;--panel:#171716;--card:#1C1C1B;--panel2:#242422;--line:#2B2B29;--line2:#3A3A37;--text:#EDEDEB;--muted:#A3A29C;--accent:#8C90F0;--on-accent:#111110;--accent-soft:#8C90F01F;--accent-text:#B3B6F7;--bar:#4A4A46;--b1:#338ced;--b2:#e76624;--b3:#00a888;--b4:#d28e05;--good:#0aac23;--good-text:#53c556;--warn:#fbb315;--warn-text:#F2C56B;--crit:#eb6263;--thumb:#262624;--scrim:#0A0A09B8;--shadow:0 24px 64px #00000080;--shadow-sm:0 1px 2px #00000066;--hi:#FFFFFF0A;color-scheme:dark}
+.v5[data-theme="light"]{--bg:#F5F5F2;--side:#F5F5F2;--panel:#FBFBF9;--card:#FFFFFF;--panel2:#F0F0EC;--line:#E6E6E1;--line2:#D3D3CC;--text:#1C1C1A;--muted:#64635C;--accent:#4B4FD1;--on-accent:#FFFFFF;--accent-soft:#4B4FD112;--accent-text:#3E42C0;--bar:#B5B4AC;--b1:#257de0;--b2:#f47230;--b3:#00b894;--b4:#f2a600;--good:#0aac23;--good-text:#006c10;--warn:#fbb315;--warn-text:#8A5300;--crit:#dc3c3d;--thumb:#ECECE8;--scrim:#1C1C1A47;--shadow:0 20px 50px #1C1C1A24;--shadow-sm:0 1px 2px #1C1C1A14;--hi:#FFFFFFCC;color-scheme:light}
+@media (prefers-color-scheme: light){.v5[data-theme="auto"]{--bg:#F5F5F2;--side:#F5F5F2;--panel:#FBFBF9;--card:#FFFFFF;--panel2:#F0F0EC;--line:#E6E6E1;--line2:#D3D3CC;--text:#1C1C1A;--muted:#64635C;--accent:#4B4FD1;--on-accent:#FFFFFF;--accent-soft:#4B4FD112;--accent-text:#3E42C0;--bar:#B5B4AC;--b1:#257de0;--b2:#f47230;--b3:#00b894;--b4:#f2a600;--good:#0aac23;--good-text:#006c10;--warn:#fbb315;--warn-text:#8A5300;--crit:#dc3c3d;--thumb:#ECECE8;--scrim:#1C1C1A47;--shadow:0 20px 50px #1C1C1A24;--shadow-sm:0 1px 2px #1C1C1A14;--hi:#FFFFFFCC;color-scheme:light}}
+.v5 div,.v5 button,.v5 nav,.v5 main,.v5 section,.v5 article,.v5 aside,.v5 span,.v5 td,.v5 th,.v5 header{transition:background-color .2s ease,border-color .2s ease,color .2s ease}
+.v5 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+.v5 input::placeholder{color:var(--muted)}
+.ic{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.ic-sm{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-sm),inset 0 1px 0 var(--hi)}
+.hero{border-color:var(--accent) !important;background:linear-gradient(180deg,var(--accent-soft),transparent 55%),var(--card) !important}
+.qrow{transition:transform .2s ease,border-color .2s ease}.qrow:hover{border-color:var(--line2) !important;transform:translateX(2px)}
+.bento{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;grid-template-areas:"hero hero pub rate" "hero hero slots health" "pipe pipe pipe ins" "act act setup setup" "hooks hooks radar radar"}
+@media (max-width:1100px){.bento{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"hero hero" "pub rate" "slots health" "pipe pipe" "ins ins" "act act" "setup setup" "hooks hooks" "radar radar"}}
+@media (max-width:640px){.bento{grid-template-columns:minmax(0,1fr);grid-template-areas:"hero" "pub" "rate" "slots" "health" "pipe" "ins" "act" "setup" "hooks" "radar"}}
+.hdr{position:sticky;top:0;z-index:12;border-radius:16px 16px 0 0;background:color-mix(in srgb,var(--panel) 80%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(14px);backdrop-filter:saturate(1.4) blur(14px)}
+.slot .slot-add{opacity:0;transition:opacity .15s ease}.slot:hover .slot-add,.slot:focus-within .slot-add{opacity:1}
+.hov{transition:background-color .15s ease,transform .15s ease,box-shadow .2s ease}
+.hov:hover{background:var(--panel2) !important}
+.lift{transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+.lift:hover{transform:translateY(-2px);box-shadow:0 10px 28px #0000002A;border-color:var(--line2)}
+.press:active{transform:scale(.97)}
+.pri{transition:filter .15s ease,transform .1s ease}
+.pri:hover{filter:brightness(1.08)}
+.pri:active{transform:scale(.97)}
+.lnk{text-decoration:none}.lnk:hover{text-decoration:underline;text-underline-offset:3px}
+.tip{position:relative}
+.tip::after{content:attr(data-tip);position:absolute;z-index:40;bottom:calc(100% + 8px);left:50%;transform:translate(-50%,4px);opacity:0;pointer-events:none;white-space:nowrap;background:var(--text);color:var(--panel);font-size:12px;font-weight:500;line-height:1.3;padding:6px 9px;border-radius:7px;transition:opacity .15s ease,transform .15s ease}
+.tip:hover::after,.tip:focus-visible::after{opacity:1;transform:translate(-50%,0)}
+.tip-r::after{bottom:auto;top:50%;left:calc(100% + 10px);transform:translate(-4px,-50%)}
+.tip-r:hover::after,.tip-r:focus-visible::after{transform:translate(0,-50%)}
+.tip-off::after{display:none}
+.page{animation:pageIn .32s cubic-bezier(.2,.8,.2,1) both}
+@keyframes pageIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.stg>*{animation:pageIn .42s cubic-bezier(.2,.8,.2,1) both}
+.stg>*:nth-child(2){animation-delay:.08s}.stg>*:nth-child(3){animation-delay:.16s}.stg>*:nth-child(4){animation-delay:.24s}.stg>*:nth-child(5){animation-delay:.32s}.stg>*:nth-child(6){animation-delay:.4s}.stg>*:nth-child(7){animation-delay:.46s}.stg>*:nth-child(8){animation-delay:.52s}.stg>*:nth-child(9){animation-delay:.58s}.stg>*:nth-child(10){animation-delay:.64s}.stg>*:nth-child(11){animation-delay:.7s}
+.gy{transform-origin:bottom;animation:gy .75s cubic-bezier(.2,.8,.2,1) both}
+@keyframes gy{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+.gx{transform-origin:left;animation:gx .75s cubic-bezier(.2,.8,.2,1) both}
+@keyframes gx{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.ring{animation:ring 1s cubic-bezier(.2,.8,.2,1) both}
+@keyframes ring{from{stroke-dashoffset:163.4}to{stroke-dashoffset:0}}
+.pop{animation:pop .2s cubic-bezier(.2,.9,.3,1.15) both}
+@keyframes pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
+.fade{animation:fade .2s ease both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.drawer{animation:drawer .28s cubic-bezier(.2,.8,.2,1) both}
+@keyframes drawer{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+.toast{animation:toast .28s cubic-bezier(.2,.9,.3,1.15) both}
+@keyframes toast{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+.sk{background:linear-gradient(90deg,var(--panel2) 25%,var(--line) 40%,var(--panel2) 60%);background-size:300% 100%;animation:sk 1.1s ease-in-out infinite;border-radius:10px}
+@keyframes sk{from{background-position:100% 0}to{background-position:0 0}}
+.pulse{animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.side{transition:flex-basis .28s cubic-bezier(.2,.8,.2,1),max-width .28s cubic-bezier(.2,.8,.2,1)}
+.t5{border-collapse:separate;border-spacing:0;overflow:clip}
+.t5 tbody tr:last-child td,.t5 tbody tr:last-child th{border-bottom:none}
+.t5 tbody tr{transition:background-color .15s ease}
+.t5 tbody tr:hover td,.t5 tbody tr:hover th{background:var(--panel2)}
+@media (prefers-reduced-motion:reduce){.v5 *,.v5 *::after{animation:none !important;transition:none !important}}
+</style>
+</helmet>
+<div class="v5" data-theme="{{ theme }}" style="position: relative; min-height: 1560px; overflow-x: clip; display: flex; flex-wrap: wrap; background: var(--bg); color: var(--text); font-family: 'Inter', system-ui, sans-serif; font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased">
+
+  <!-- ============ SIDEBAR ============ -->
+  <nav aria-label="Main" class="side" style="{{ sideStyle }}">
+    <div style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px">
+      <div style="width: 30px; height: 30px; border-radius: 9px; background: var(--accent); display: flex; align-items: center; justify-content: center; flex: none">
+        <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="stroke: var(--on-accent); stroke-width: 2.2"><path d="M12 21v-8M12 13c0-4 3-7 8-7 0 4-3 7-8 7zM12 13c0-3-2-6-7-6 0 3 2 6 7 6z"/></svg>
+      </div>
+      <sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}"><span style="flex: 1; font-weight: 600; font-size: 14px; white-space: nowrap">Content Garden</span></sc-if>
+      <button type="button" onClick="{{ toggleSide }}" aria-label="{{ sideToggleLabel }}" data-tip="{{ sideToggleLabel }}" class="hov tip tip-r" style="width: 30px; height: 30px; border-radius: 8px; border: none; background: transparent; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; flex: none">
+        <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM9.5 4v16"/></svg>
+      </button>
+    </div>
+
+    <div style="position: relative">
+      <button type="button" onClick="{{ toggleBrandMenu }}" aria-expanded="{{ brandMenuAria }}" aria-label="Switch brand" data-tip="{{ brandName }}" class="{{ brandBtnClass }}" style="display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer">
+        <span style="{{ brandAvatarStyle }}">{{ brandInitial }}</span>
+        <sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}">
+          <span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ brandName }}</span><span style="display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap">{{ brandMeta }}</span></span>
+          <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--muted)"><path d="m7 10 5 5 5-5"/></svg>
+        </sc-if>
+      </button>
+      <sc-if value="{{ brandMenu }}" hint-placeholder-val="{{ false }}">
+        <div class="pop" role="menu" style="position: absolute; z-index: 30; top: 52px; left: 0; width: 232px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow); display: flex; flex-direction: column">
+          <div style="padding: 6px 10px 4px; font-size: 11.5px; color: var(--muted)">Show work for</div>
+          <sc-for list="{{ brandOptions }}" as="b" hint-placeholder-count="5">
+            <button type="button" role="menuitemradio" aria-checked="{{ b.aria }}" onClick="{{ b.pick }}" class="hov" style="{{ b.style }}">
+              <span style="{{ b.dotStyle }}"></span><span style="flex: 1">{{ b.name }}</span><span style="font-size: 12px; color: var(--muted)">{{ b.meta }}</span>
+              <sc-if value="{{ b.on }}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--accent-text)"><path d="M20 6 9 17l-5-5"/></svg></sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+
+    <button type="button" onClick="{{ openCreate }}" aria-label="Create a post" data-tip="Create a post · C" class="{{ createClass }}" style="{{ createStyle }}">
+      <svg aria-hidden="true" class="ic" viewBox="0 0 24 24" style="stroke-width: 2.2"><path d="M12 5v14M5 12h14"/></svg>
+      <sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}"><span style="flex: 1; text-align: left">Create</span><span style="font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #FFFFFF2E">C</span></sc-if>
+    </button>
+
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}"><div style="padding: 4px 10px 6px; font-size: 11.5px; font-weight: 500; color: var(--muted)">Workflow</div></sc-if>
+      <sc-for list="{{ navWork }}" as="n" hint-placeholder-count="4">
+        <button type="button" onClick="{{ n.go }}" aria-current="{{ n.current }}" aria-label="{{ n.label }}" data-tip="{{ n.tipText }}" class="{{ n.cls }}" style="{{ n.style }}">
+          <svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="{{ n.icon }}"/></svg>
+          <sc-if value="{{ n.showLabel }}" hint-placeholder-val="{{ true }}"><span style="flex: 1; text-align: left; white-space: nowrap">{{ n.label }}</span></sc-if>
+          <sc-if value="{{ n.hasBadge }}" hint-placeholder-val="{{ false }}"><span style="{{ n.badgeStyle }}">{{ n.badge }}</span></sc-if>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}"><div style="padding: 4px 10px 6px; font-size: 11.5px; font-weight: 500; color: var(--muted)">Setup</div></sc-if>
+      <sc-for list="{{ navSetup }}" as="n" hint-placeholder-count="3">
+        <button type="button" onClick="{{ n.go }}" aria-current="{{ n.current }}" aria-label="{{ n.label }}" data-tip="{{ n.tipText }}" class="{{ n.cls }}" style="{{ n.style }}">
+          <svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="{{ n.icon }}"/></svg>
+          <sc-if value="{{ n.showLabel }}" hint-placeholder-val="{{ true }}"><span style="flex: 1; text-align: left; white-space: nowrap">{{ n.label }}</span></sc-if>
+          <sc-if value="{{ n.hasBadge }}" hint-placeholder-val="{{ false }}"><span style="{{ n.badgeStyle }}">{{ n.badge }}</span></sc-if>
+        </button>
+      </sc-for>
+    </div>
+
+    <div style="margin-top: auto; display: flex; flex-direction: column; gap: 2px">
+      <sc-if value="{{ showNightlyMini }}" hint-placeholder-val="{{ true }}">
+        <div style="margin-bottom: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 500">
+            <span style="{{ nightly.dotStyle }}"></span><span style="flex: 1">{{ nightly.title }}</span>
+          </div>
+          <div style="font-size: 12px; color: var(--muted)">{{ nightly.line }}</div>
+        </div>
+      </sc-if>
+      <button type="button" onClick="{{ navSettings.go }}" aria-label="Settings" data-tip="Settings" class="{{ navSettings.cls }}" style="{{ navSettings.style }}">
+        <svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        <sc-if value="{{ expanded }}" hint-placeholder-val="{{ true }}"><span style="flex: 1; text-align: left">Settings</span></sc-if>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ============ MAIN ============ -->
+  <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; margin: 8px 8px 8px 0; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column">
+
+    <header class="hdr" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 64px; padding: 0 24px; border-bottom: 1px solid var(--line)">
+      <div style="display: flex; align-items: center; gap: 10px; flex: 1 1 240px; min-width: 0">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--panel2); color: var(--text); display: flex; align-items: center; justify-content: center; flex: none">
+          <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ pageIcon }}"/></svg>
+        </span>
+        <div style="min-width: 0"><div style="font-weight: 600; font-size: 14.5px">{{ pageTitle }}</div><div style="font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ pageDesc }}</div></div>
+      </div>
+      <button type="button" onClick="{{ openSearch }}" class="hov" aria-label="Search everything" style="display: flex; align-items: center; gap: 8px; width: 280px; max-width: 100%; min-height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-align: left">
+        <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3"/></svg>
+        <span style="flex: 1">Search posts, brands, actions</span>
+        <span style="font-size: 11px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line)">⌘K</span>
+      </button>
+      <div style="position: relative">
+        <button type="button" onClick="{{ toggleNotif }}" aria-label="{{ notifLabel }}" aria-expanded="{{ notifAria }}" data-tip="Notifications" class="hov tip" style="position: relative; width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          <sc-if value="{{ hasNotif }}" hint-placeholder-val="{{ true }}"><span style="position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 10.5px; font-weight: 700; display: flex; align-items: center; justify-content: center">{{ notifCount }}</span></sc-if>
+        </button>
+        <sc-if value="{{ notifOpen }}" hint-placeholder-val="{{ false }}">
+          <div class="pop" role="dialog" aria-label="Notifications" style="position: absolute; z-index: 30; top: 44px; right: 0; width: 340px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow); overflow: hidden">
+            <div style="padding: 14px 16px 10px; font-weight: 600">Needs your attention</div>
+            <sc-for list="{{ notifs }}" as="nf" hint-placeholder-count="3">
+              <button type="button" onClick="{{ nf.run }}" class="hov" style="display: flex; gap: 12px; width: 100%; padding: 12px 16px; border: none; border-top: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer">
+                <span style="{{ nf.iconStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ nf.icon }}"/></svg></span>
+                <span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 500; font-size: 13.5px">{{ nf.text }}</span><span style="display: block; font-size: 12px; color: var(--muted)">{{ nf.sub }}</span></span>
+                <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--muted); margin-top: 2px"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </button>
+            </sc-for>
+            <sc-if value="{{ noNotif }}" hint-placeholder-val="{{ false }}"><div style="padding: 20px 16px; color: var(--muted); border-top: 1px solid var(--line)">You’re all caught up.</div></sc-if>
+          </div>
+        </sc-if>
+      </div>
+      <button type="button" onClick="{{ toggleHelp }}" aria-label="How Content Garden works" data-tip="How it works" class="hov tip" style="width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>
+      </button>
+      <button type="button" onClick="{{ cycleTheme }}" aria-label="{{ themeLabel }}" data-tip="{{ themeLabel }}" class="hov tip" style="width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ themeIcon }}"/></svg>
+      </button>
+    </header>
+
+    <div style="flex: 1; min-height: 0">
+
+    <!-- SKELETON -->
+    <sc-if value="{{ loading }}" hint-placeholder-val="{{ false }}">
+      <div class="fade" aria-busy="true" aria-label="Loading" style="padding: 28px; display: flex; flex-direction: column; gap: 20px">
+        <div class="sk" style="width: 260px; height: 26px"></div>
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px"><div class="sk" style="height: 150px"></div><div class="sk" style="height: 150px"></div><div class="sk" style="height: 150px"></div><div class="sk" style="height: 150px"></div></div>
+        <div style="display: flex; gap: 16px"><div class="sk" style="flex: 2; height: 300px"></div><div class="sk" style="flex: 1; height: 300px"></div></div>
+      </div>
+    </sc-if>
+
+    <!-- ============ HOME (bento) ============ -->
+    <sc-if value="{{ show.home }}" hint-placeholder-val="{{ true }}">
+      <div class="page" style="padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px">
+          <div style="flex: 1 1 360px">
+            <div style="font-size: 13px; color: var(--muted)">Friday, 11 December · {{ brandName }}</div>
+            <h1 style="margin: 4px 0 0; font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em">{{ headline }}</h1>
+          </div>
+          <button type="button" onClick="{{ openCreate }}" class="hov press" style="display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New post</button>
+        </div>
+
+        <section class="bento stg" aria-label="Overview">
+
+          <!-- HERO: what needs you -->
+          <article class="card hero" style="grid-area: hero; padding: 22px; display: flex; flex-direction: column; gap: 16px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span style="width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
+              <span style="flex: 1; font-weight: 600">Ready for your approval</span>
+              <span style="font-size: 12px; color: var(--muted)">Nothing posts until you approve</span>
+            </div>
+            <div style="display: flex; align-items: baseline; gap: 10px">
+              <span style="font-size: 48px; font-weight: 600; letter-spacing: -0.03em; line-height: 1">{{ k.waitingAnim }}</span>
+              <span style="font-size: 15px; color: var(--muted)">{{ k.waitingUnit }} · {{ k.waitingSub }}</span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 8px">
+              <sc-for list="{{ queue }}" as="q" hint-placeholder-count="2">
+                <div class="qrow" style="display: flex; align-items: center; gap: 14px; padding: 10px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line)">
+                  <button type="button" onClick="{{ q.open }}" aria-label="Preview {{ q.title }}" class="press" style="position: relative; width: 46px; height: 80px; flex: none; border-radius: 8px; border: none; background: var(--thumb); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center">
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" style="fill: currentColor; opacity: .8"><path d="m7 4 13 8-13 8z"/></svg>
+                  </button>
+                  <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px">
+                    <div style="font-weight: 600; font-size: 14px; line-height: 1.35">{{ q.title }}</div>
+                    <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted)"><span style="{{ q.dotStyle }}"></span>{{ q.brand }}<span style="display: flex; gap: 5px; margin-left: 4px"><sc-for list="{{ q.plats }}" as="pl" hint-placeholder-count="2"><span class="tip" data-tip="{{ pl.name }}" style="display: flex"><svg role="img" aria-label="{{ pl.name }}" class="ic-sm" viewBox="0 0 24 24" style="width: 14px; height: 14px"><path d="{{ pl.d }}"/></svg></span></sc-for></span></div>
+                  </div>
+                  <div style="display: flex; gap: 6px; flex: none">
+                    <button type="button" onClick="{{ q.open }}" class="hov press" style="min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer">Preview</button>
+                    <button type="button" onClick="{{ q.approve }}" class="pri" style="display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 9px; border: none; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 14px; height: 14px"><path d="M20 6 9 17l-5-5"/></svg>Approve</button>
+                  </div>
+                </div>
+              </sc-for>
+              <sc-if value="{{ noReview }}" hint-placeholder-val="{{ false }}">
+                <div class="fade" style="display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 12px; background: var(--panel)">
+                  <span style="width: 40px; height: 40px; border-radius: 99px; background: var(--panel2); color: var(--good-text); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3"/></svg></span>
+                  <div style="flex: 1"><div style="font-weight: 600">All caught up</div><div style="font-size: 12.5px; color: var(--muted)">Approved posts are on the calendar. New drafts arrive after the nightly run.</div></div>
+                </div>
+              </sc-if>
+            </div>
+            <div style="margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+              <sc-if value="{{ hasReview }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ go.review }}" class="pri" style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 10px; border: none; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer">{{ reviewBtnLabel }}<svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></sc-if>
+              <sc-if value="{{ noReview }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ go.calendar }}" class="hov press" style="min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-weight: 500; cursor: pointer">Open calendar</button></sc-if>
+              <span style="font-size: 12px; color: var(--muted)">Full-screen review: A approves · J / K moves</span>
+            </div>
+          </article>
+
+          <!-- PUBLISHED -->
+          <article class="card lift" style="grid-area: pub; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: center; gap: 10px"><span style="width: 30px; height: 30px; border-radius: 9px; background: var(--panel2); color: var(--good-text); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3"/></svg></span><span style="font-size: 13px; color: var(--muted)">Published</span></div>
+            <div style="display: flex; align-items: baseline; gap: 8px"><span style="font-size: 32px; font-weight: 600; letter-spacing: -0.02em; line-height: 1">{{ k.pubAnim }}</span><span style="color: var(--muted)">posts</span></div>
+            <div role="img" aria-label="Chilled Clips 5 posts, other brands 6 posts" style="margin-top: auto; display: flex; gap: 2px; height: 8px">
+              <span class="gx tip" data-tip="Chilled Clips · 5" style="flex: 5; border-radius: 99px; background: var(--b4)"></span>
+              <span class="gx tip" data-tip="Other brands · 6" style="flex: 6; border-radius: 99px; background: var(--bar); animation-delay: .1s"></span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted)"><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 99px; background: var(--b4)"></span>Chilled Clips 5</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 99px; background: var(--bar)"></span>Other brands 6</span></div>
+          </article>
+
+          <!-- APPROVAL RATE -->
+          <article class="card lift" style="grid-area: rate; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: center; gap: 10px"><span style="width: 30px; height: 30px; border-radius: 9px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span style="font-size: 13px; color: var(--muted)">Approval rate</span></div>
+            <div style="display: flex; align-items: baseline; gap: 8px"><span style="font-size: 32px; font-weight: 600; letter-spacing: -0.02em; line-height: 1">{{ k.rateAnim }}</span><span style="color: var(--muted)">kept</span></div>
+            <div role="img" aria-label="{{ k.rateAria }}" style="margin-top: auto; height: 8px; border-radius: 99px; background: var(--panel2); overflow: hidden"><div class="gx" style="{{ k.rateBar }}"></div></div>
+            <div style="font-size: 12px; color: var(--muted)">{{ k.rateSub }}</div>
+          </article>
+
+          <!-- SLOTS -->
+          <article class="card lift" style="grid-area: slots; padding: 18px; display: flex; gap: 14px; align-items: center">
+            <svg role="img" aria-label="{{ k.slotsAria }}" width="64" height="64" viewBox="0 0 64 64" style="flex: none; transform: rotate(-90deg)"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--panel2)" stroke-width="7"/><circle class="ring" cx="32" cy="32" r="26" fill="none" stroke="var(--accent)" stroke-width="7" stroke-linecap="round" stroke-dasharray="{{ k.ringDash }}" stroke-opacity="{{ k.ringOpacity }}"/></svg>
+            <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+              <span style="font-size: 13px; color: var(--muted)">Slots filled this week</span>
+              <span style="font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1">{{ k.slots }}</span>
+              <button type="button" onClick="{{ go.calendar }}" class="lnk" style="align-self: flex-start; border: none; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer">Open calendar</button>
+            </div>
+          </article>
+
+          <!-- AUTOMATION HEALTH -->
+          <article class="card lift" style="grid-area: health; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: center; gap: 10px"><span style="width: 30px; height: 30px; border-radius: 9px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></span><span style="flex: 1; font-size: 13px; color: var(--muted)">Automations</span><span style="font-size: 12px; color: var(--muted)">{{ health.ok }} of {{ health.total }} ready</span></div>
+            <div role="img" aria-label="{{ health.aria }}" style="display: flex; gap: 2px; height: 8px"><span class="gx" style="{{ health.okStyle }}"></span><span class="gx" style="{{ health.fixStyle }}"></span><span class="gx" style="{{ health.unkStyle }}"></span></div>
+            <sc-if value="{{ hasRetired }}" hint-placeholder-val="{{ true }}">
+              <button type="button" onClick="{{ fixAll }}" class="hov press" style="margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 14px; height: 14px; color: var(--warn)"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>Fix {{ health.fix }} accounts</button>
+            </sc-if>
+            <sc-if value="{{ noRetired }}" hint-placeholder-val="{{ false }}"><div style="margin-top: auto; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--good-text)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 14px; height: 14px"><path d="M20 6 9 17l-5-5"/></svg>Every account makes originals</div></sc-if>
+          </article>
+
+          <!-- PIPELINE -->
+          <article class="card" style="grid-area: pipe; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; align-items: flex-start; gap: 12px">
+              <div style="flex: 1"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Content pipeline</h2><div style="font-size: 12.5px; color: var(--muted)">Posts at each stage · click a bar to open that list</div></div>
+              <div role="group" aria-label="View as" style="display: flex; padding: 2px; border-radius: 8px; background: var(--panel2)">
+                <button type="button" aria-pressed="{{ chartAria.chart }}" onClick="{{ setChart }}" aria-label="Chart view" style="{{ chartBtn.chart }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M3 3v18h18M7 16v-4M12 16V8M17 16v-7"/></svg></button>
+                <button type="button" aria-pressed="{{ chartAria.table }}" onClick="{{ setTable }}" aria-label="Table view" style="{{ chartBtn.table }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
+              </div>
+            </div>
+            <sc-if value="{{ showChart }}" hint-placeholder-val="{{ true }}">
+              <div role="list" aria-label="Posts by stage" style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; gap: 8px; height: 150px; border-bottom: 1px solid var(--line2)">
+                <sc-for list="{{ pipe }}" as="p" hint-placeholder-count="6">
+                  <button type="button" role="listitem" onClick="{{ p.pick }}" aria-label="{{ p.aria }}" data-tip="{{ p.tip }}" class="tip" style="height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; border: none; background: transparent; color: var(--text); font: inherit; cursor: pointer; padding: 0">
+                    <span style="font-size: 13px; font-weight: 600">{{ p.value }}</span>
+                    <span class="gy" style="{{ p.barStyle }}"></span>
+                  </button>
+                </sc-for>
+              </div>
+              <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: -6px">
+                <sc-for list="{{ pipe }}" as="p" hint-placeholder-count="6">
+                  <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: 12px; color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ p.icon }}"/></svg>{{ p.label }}</div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ showTable }}" hint-placeholder-val="{{ false }}">
+              <table class="t5 fade" style="width: 100%; font-size: 13.5px">
+                <thead><tr><th scope="col" style="width: 70%; text-align: left; font-weight: 500; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line)">Stage</th><th scope="col" style="width: 30%; text-align: right; font-weight: 500; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line)">Posts</th></tr></thead>
+                <tbody>
+                  <sc-for list="{{ pipe }}" as="p" hint-placeholder-count="6">
+                    <tr><th scope="row" style="text-align: left; font-weight: 500; padding: 9px 10px; border-bottom: 1px solid var(--line)">{{ p.label }}</th><td style="text-align: right; font-variant-numeric: tabular-nums; padding: 9px 10px; border-bottom: 1px solid var(--line)">{{ p.value }}</td></tr>
+                  </sc-for>
+                </tbody>
+              </table>
+            </sc-if>
+          </article>
+
+          <!-- SUGGESTED NEXT -->
+          <article class="card" style="grid-area: ins; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--accent-text)"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4zM19 3v4M21 5h-4M5 17v4M7 19H3"/></svg><h2 style="margin: 0; font-size: 15px; font-weight: 600">Suggested next</h2></div>
+            <sc-for list="{{ insights }}" as="n" hint-placeholder-count="3">
+              <div class="fade" style="display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line)">
+                <span style="font-size: 13px; line-height: 1.45">{{ n.text }}</span>
+                <button type="button" onClick="{{ n.run }}" class="lnk" style="align-self: flex-start; display: flex; align-items: center; gap: 4px; border: none; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer">{{ n.action }}<svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+              </div>
+            </sc-for>
+          </article>
+
+          <!-- ACTIVITY -->
+          <article class="card" style="grid-area: act; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+            <h2 style="margin: 0; font-size: 15px; font-weight: 600">Activity</h2>
+            <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column">
+              <sc-for list="{{ activity }}" as="a" hint-placeholder-count="5">
+                <li class="fade" style="display: flex; gap: 12px">
+                  <div style="display: flex; flex-direction: column; align-items: center"><span style="{{ a.iconStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 14px; height: 14px"><path d="{{ a.icon }}"/></svg></span><span style="flex: 1; width: 1px; background: var(--line); min-height: 10px"></span></div>
+                  <div style="flex: 1; min-width: 0; padding-bottom: 12px"><div style="display: flex; gap: 8px"><span style="flex: 1; font-size: 13.5px; font-weight: 500">{{ a.title }}</span><span style="font-size: 12px; color: var(--muted); white-space: nowrap">{{ a.when }}</span></div><div style="font-size: 12px; color: var(--muted)">{{ a.sub }}</div></div>
+                </li>
+              </sc-for>
+            </ol>
+          </article>
+
+          <!-- SETUP -->
+          <article class="card" style="grid-area: setup; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; align-items: center; gap: 14px">
+              <svg role="img" aria-label="{{ setup.aria }}" width="48" height="48" viewBox="0 0 64 64" style="flex: none; transform: rotate(-90deg)"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--panel2)" stroke-width="8"/><circle class="ring" cx="32" cy="32" r="26" fill="none" stroke="var(--good)" stroke-width="8" stroke-linecap="round" stroke-dasharray="{{ setup.ringDash }}" stroke-opacity="{{ setup.ringOpacity }}"/></svg>
+              <div><h2 style="margin: 0; font-size: 15px; font-weight: 600">Get the studio running</h2><div style="font-size: 12.5px; color: var(--muted)">{{ setup.line }}</div></div>
+            </div>
+            <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px">
+              <sc-for list="{{ setup.items }}" as="s" hint-placeholder-count="4">
+                <li style="display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; background: var(--panel)">
+                  <span style="{{ s.checkStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="stroke-width: 2.6"><path d="{{ s.mark }}"/></svg></span>
+                  <span style="flex: 1; min-width: 0"><span style="{{ s.labelStyle }}">{{ s.label }}</span><span style="display: block; font-size: 12px; color: var(--muted)">{{ s.sub }}</span></span>
+                  <sc-if value="{{ s.todo }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ s.action }}" class="hov press" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap">{{ s.actionLabel }}</button></sc-if>
+                </li>
+              </sc-for>
+            </ol>
+          </article>
+
+          <!-- HOOKS -->
+          <article class="card" style="grid-area: hooks; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+            <div><h2 style="margin: 0; font-size: 15px; font-weight: 600">Hook formats that get shared</h2><div style="font-size: 12.5px; color: var(--muted)">Shares on reels your scout sampled on Instagram, 8–11 Dec</div></div>
+            <div role="list" style="display: flex; flex-direction: column; gap: 10px">
+              <sc-for list="{{ hooks }}" as="h" hint-placeholder-count="4">
+                <div role="listitem" style="display: grid; grid-template-columns: 120px minmax(0, 1fr) 50px 92px; align-items: center; gap: 12px">
+                  <span style="font-size: 13px">{{ h.label }}</span>
+                  <span class="tip" data-tip="{{ h.tip }}" style="height: 16px; display: flex; align-items: center"><span class="gx" style="{{ h.barStyle }}"></span></span>
+                  <span style="font-size: 13px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums">{{ h.value }}</span>
+                  <button type="button" onClick="{{ h.use }}" class="hov press" style="min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap">Use hook</button>
+                </div>
+              </sc-for>
+            </div>
+          </article>
+
+          <!-- RADAR -->
+          <article class="card" style="grid-area: radar; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+            <div><h2 style="margin: 0; font-size: 15px; font-weight: 600">Launch radar</h2><div style="font-size: 12.5px; color: var(--muted)">Fresh launches worth a reel · bar = Hacker News points</div></div>
+            <sc-for list="{{ launches }}" as="l" hint-placeholder-count="2">
+              <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--panel)">
+                <div style="display: flex; align-items: flex-start; gap: 10px"><span style="flex: 1; font-weight: 600; font-size: 13.5px">{{ l.title }}</span><span style="display: flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); white-space: nowrap"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 12px; height: 12px; color: var(--warn)"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>Unverified</span></div>
+                <div style="font-size: 12px; color: var(--muted)">{{ l.sub }}</div>
+                <div style="display: flex; align-items: center; gap: 10px"><span style="flex: 1; height: 6px; border-radius: 99px; background: var(--panel2); overflow: hidden"><span class="gx" style="{{ l.barStyle }}"></span></span><span style="font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums">{{ l.points }}</span><button type="button" onClick="{{ l.draft }}" class="lnk" style="border: none; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer">Draft reel</button></div>
+              </div>
+            </sc-for>
+          </article>
+        </section>
+      </div>
+    </sc-if>
+
+    <!-- ============ CONTENT ============ -->
+    <sc-if value="{{ show.content }}" hint-placeholder-val="{{ false }}">
+      <div class="page" style="padding: 28px; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 520px" role="tablist" aria-label="Filter by status">
+            <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+              <button type="button" role="tab" aria-selected="{{ t.aria }}" onClick="{{ t.pick }}" class="hov press" style="{{ t.style }}">
+                <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ t.icon }}"/></svg>{{ t.label }}<span style="{{ t.countStyle }}">{{ t.count }}</span>
+              </button>
+            </sc-for>
+          </div>
+          <label style="display: flex; align-items: center; gap: 8px; min-height: 36px; width: 240px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--muted)">
+            <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3"/></svg>
+            <span style="position: absolute; left: -9999px">Filter posts</span>
+            <input type="text" value="{{ cq }}" onChange="{{ onCq }}" placeholder="Filter posts" style="flex: 1; min-width: 0; border: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; outline: none">
+          </label>
+          <button type="button" onClick="{{ openCreate }}" class="pri" style="display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 9px; border: none; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New post</button>
+        </div>
+        <div class="card" style="overflow-x: auto">
+          <table class="t5" style="width: 100%; font-size: 13.5px">
+            <thead>
+              <tr>
+                <th scope="col" style="width: 44%; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line)">Post</th>
+                <th scope="col" style="width: 16%; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line)">Brand</th>
+                <th scope="col" style="width: 12%; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line)">Posts to</th>
+                <th scope="col" style="width: 18%; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line)">Status</th>
+                <th scope="col" style="width: 10%; text-align: right; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line)">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{ rows }}" as="r" hint-placeholder-count="6">
+                <tr class="fade">
+                  <th scope="row" style="text-align: left; font-weight: 500; padding: 12px 16px; border-bottom: 1px solid var(--line)">
+                    <span style="display: flex; align-items: center; gap: 12px"><span style="width: 28px; height: 44px; flex: none; border-radius: 6px; background: var(--thumb); display: flex; align-items: center; justify-content: center; color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px"><path d="{{ r.kindIcon }}"/></svg></span><span style="min-width: 0"><span style="display: block">{{ r.title }}</span><span style="display: block; font-size: 12px; font-weight: 400; color: var(--muted)">{{ r.format }}</span></span></span>
+                  </th>
+                  <td style="padding: 12px 16px; border-bottom: 1px solid var(--line)"><span style="display: flex; align-items: center; gap: 8px; color: var(--muted)"><span style="{{ r.dotStyle }}"></span>{{ r.brand }}</span></td>
+                  <td style="padding: 12px 16px; border-bottom: 1px solid var(--line)"><span style="display: flex; gap: 6px; color: var(--muted)"><sc-for list="{{ r.plats }}" as="pl" hint-placeholder-count="2"><svg role="img" aria-label="{{ pl.name }}" class="ic-sm" viewBox="0 0 24 24"><path d="{{ pl.d }}"/></svg></sc-for></span></td>
+                  <td style="padding: 12px 16px; border-bottom: 1px solid var(--line)"><span style="{{ r.pillStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="{{ r.pillIconStyle }}"><path d="{{ r.statusIcon }}"/></svg>{{ r.status }}</span></td>
+                  <td style="text-align: right; padding: 12px 16px; border-bottom: 1px solid var(--line)"><button type="button" onClick="{{ r.act }}" class="lnk" style="border: none; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap">{{ r.actLabel }}</button></td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+          <sc-if value="{{ noRows }}" hint-placeholder-val="{{ false }}">
+            <div class="fade" style="padding: 48px 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); text-align: center">
+              <svg aria-hidden="true" class="ic" viewBox="0 0 24 24" style="width: 28px; height: 28px"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+              <div style="color: var(--text); font-weight: 600">No posts here yet</div><div style="font-size: 13px">Try another tab, clear the filter, or create a post.</div>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+    </sc-if>
+
+    <!-- ============ REVIEW ============ -->
+    <sc-if value="{{ show.review }}" hint-placeholder-val="{{ false }}">
+      <sc-if value="{{ hasReview }}" hint-placeholder-val="{{ true }}">
+        <div class="page" style="padding: 28px; display: flex; flex-wrap: wrap; gap: 28px; justify-content: center">
+          <div style="flex: 0 1 320px; display: flex; flex-direction: column; align-items: center; gap: 14px">
+            <div style="position: relative; width: 300px; height: 534px; border-radius: 22px; background: var(--thumb); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center">
+              <button type="button" aria-label="Play preview" class="press" style="width: 60px; height: 60px; border-radius: 99px; border: none; background: #FFFFFFEB; display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 8px 24px #0000004D"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" style="fill: #1C1C1A"><path d="m7 4 13 8-13 8z"/></svg></button>
+              <span style="position: absolute; left: 12px; top: 12px; display: flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 3px 8px; border-radius: 99px; background: #0000008C; color: #FFFFFF">Reel · 9:16</span>
+            </div>
+          </div>
+          <div style="flex: 1 1 380px; max-width: 520px; display: flex; flex-direction: column; gap: 20px">
+            <div style="display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted)">
+              <span style="font-weight: 600; color: var(--text)">Post {{ position }}</span>
+              <span style="flex: 1; height: 4px; border-radius: 99px; background: var(--panel2); display: block; overflow: hidden"><span style="{{ progressStyle }}"></span></span>
+              <button type="button" onClick="{{ prev }}" aria-label="Previous post" data-tip="Previous · K" class="hov tip" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+              <button type="button" onClick="{{ skip }}" aria-label="Next post" data-tip="Next · J" class="hov tip" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            </div>
+            <div class="fade">
+              <h1 style="margin: 0; font-size: 22px; line-height: 1.3; font-weight: 600; letter-spacing: -0.015em">{{ cur.title }}</h1>
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--muted)"><span style="{{ curDotStyle }}"></span>{{ curBrand }} · {{ cur.format }}</div>
+            </div>
+            <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
+              <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M12 12h.01"/></svg>Where it posts <span style="font-weight: 400; color: var(--muted)">· tap to include or skip</span></div>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px">
+                <sc-for list="{{ curDests }}" as="d" hint-placeholder-count="2">
+                  <button type="button" aria-pressed="{{ d.aria }}" onClick="{{ d.toggle }}" class="press" style="{{ d.chipStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ d.icon }}"/></svg>{{ d.label }}<svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="{{ d.checkStyle }}"><path d="M20 6 9 17l-5-5"/></svg></button>
+                </sc-for>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2"/></svg>{{ slotLine }}</div>
+              <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M3 11h18v10H3zM7 11V7a5 5 0 0 1 10 0v4"/></svg>Uploads as private, then goes public at its slot</div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px">
+              <button type="button" onClick="{{ approve }}" class="pri" style="{{ approveStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>{{ approveLabel }}<span style="font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #FFFFFF2E">A</span></button>
+              <button type="button" onClick="{{ reject }}" class="hov press" style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-weight: 500; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Send back to drafts</button>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 6px">
+              <div style="font-size: 12.5px; font-weight: 500; color: var(--muted)">In this queue</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 10px">
+                <sc-for list="{{ strip }}" as="st" hint-placeholder-count="2">
+                  <button type="button" onClick="{{ st.pick }}" aria-current="{{ st.current }}" class="press" style="{{ st.style }}">
+                    <span style="width: 30px; height: 52px; flex: none; border-radius: 6px; background: var(--thumb); display: block"></span>
+                    <span style="min-width: 0; text-align: left"><span style="display: block; font-size: 12.5px; font-weight: 500; line-height: 1.3">{{ st.title }}</span><span style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11.5px; color: var(--muted)"><span style="{{ st.dotStyle }}"></span>{{ st.brand }}</span></span>
+                  </button>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+      <sc-if value="{{ noReview }}" hint-placeholder-val="{{ false }}">
+        <div class="page" style="padding: 140px 28px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center">
+          <span style="width: 56px; height: 56px; border-radius: 99px; background: var(--panel2); color: var(--good-text); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24" style="width: 26px; height: 26px"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3"/></svg></span>
+          <h1 style="margin: 0; font-size: 22px; font-weight: 600">Nothing waiting for approval</h1>
+          <p style="margin: 0; color: var(--muted)">Approved posts are on the calendar.</p>
+          <button type="button" onClick="{{ go.calendar }}" class="hov press" style="margin-top: 6px; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-weight: 500; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>Open calendar</button>
+        </div>
+      </sc-if>
+    </sc-if>
+
+    <!-- ============ CALENDAR ============ -->
+    <sc-if value="{{ show.calendar }}" hint-placeholder-val="{{ false }}">
+      <div class="page" style="padding: 28px; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+          <div style="flex: 1; font-size: 13px; color: var(--muted)">Week of 11–17 December · every account posts at 12:00 and 18:00 IST</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted)">
+            <sc-for list="{{ legend }}" as="lg" hint-placeholder-count="4"><span style="display: flex; align-items: center; gap: 6px"><span style="{{ lg.dotStyle }}"></span>{{ lg.name }}</span></sc-for>
+          </div>
+        </div>
+        <div class="card" style="overflow-x: auto; padding: 12px">
+          <div style="min-width: 860px; display: grid; grid-template-columns: 64px repeat(7, minmax(0, 1fr)); gap: 8px">
+            <div></div>
+            <sc-for list="{{ days }}" as="d" hint-placeholder-count="7">
+              <div style="{{ d.style }}"><span style="display: flex; align-items: baseline; gap: 6px"><span style="font-weight: 600; font-size: 13px">{{ d.name }}</span><span style="font-size: 12px; color: var(--muted)">{{ d.sub }}</span></span><span style="display: block; margin-top: 8px; height: 4px; border-radius: 99px; background: var(--panel2); overflow: hidden"><span class="gx" style="{{ d.meter }}"></span></span><span style="display: block; margin-top: 4px; font-size: 11.5px; color: var(--muted)">{{ d.fill }}</span></div>
+            </sc-for>
+            <sc-for list="{{ calCells }}" as="c" hint-placeholder-count="16">
+              <sc-if value="{{ c.isLabel }}" hint-placeholder-val="{{ false }}">
+                <div style="display: flex; align-items: flex-start; gap: 6px; padding-top: 10px; font-size: 12.5px; color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px; margin-top: 2px"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2"/></svg>{{ c.time }}</div>
+              </sc-if>
+              <sc-if value="{{ c.isSlot }}" hint-placeholder-val="{{ true }}">
+                <div class="slot" style="{{ c.style }}">
+                  <span style="{{ c.capStyle }}">{{ c.cap }}</span>
+                  <sc-for list="{{ c.items }}" as="it" hint-placeholder-count="0">
+                    <span class="pop" style="{{ it.style }}"><span style="display: block; font-weight: 500">{{ it.title }}</span><span style="display: block; font-size: 11.5px; color: var(--muted)">{{ it.where }}</span></span>
+                  </sc-for>
+                  <sc-if value="{{ c.canAdd }}" hint-placeholder-val="{{ true }}">
+                    <button type="button" onClick="{{ c.add }}" aria-label="{{ c.addLabel }}" class="slot-add press" style="margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; border-radius: 8px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 12px; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px"><path d="M12 5v14M5 12h14"/></svg>Create</button>
+                  </sc-if>
+                  <sc-if value="{{ c.past }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; color: var(--muted)">Passed</span></sc-if>
+                </div>
+              </sc-if>
+            </sc-for>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01"/></svg>Approving a post puts it in the next open slot automatically. Hover a slot to create something for it.</div>
+      </div>
+    </sc-if>
+
+    <!-- ============ AUTOMATIONS ============ -->
+    <sc-if value="{{ show.automations }}" hint-placeholder-val="{{ false }}">
+      <div class="page stg" style="padding: 28px; display: flex; flex-direction: column; gap: 16px">
+        <section style="display: flex; flex-wrap: wrap; gap: 16px">
+          <article class="card" style="flex: 1 1 340px; padding: 20px; display: flex; align-items: center; gap: 16px">
+            <span style="width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span>
+            <div style="flex: 1; min-width: 0"><div style="font-weight: 600">Nightly drafting</div><div style="font-size: 12.5px; color: var(--muted)">{{ nightly.long }}</div></div>
+            <button type="button" role="switch" aria-checked="{{ nightly.aria }}" aria-label="Nightly drafting" onClick="{{ toggleNightly }}" class="press" style="{{ nightly.track }}"><span style="{{ nightly.knob }}"></span></button>
+          </article>
+          <article class="card" style="flex: 1 1 340px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-weight: 600">Account health</span><span style="font-size: 12.5px; color: var(--muted)">{{ health.total }} accounts</span></div>
+            <div role="img" aria-label="{{ health.aria }}" style="display: flex; gap: 2px; height: 10px">
+              <span class="gx" style="{{ health.okStyle }}"></span><span class="gx" style="{{ health.fixStyle }}"></span><span class="gx" style="{{ health.unkStyle }}"></span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 12.5px">
+              <span style="display: flex; align-items: center; gap: 6px"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--good)"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3"/></svg>Ready {{ health.ok }}</span>
+              <span style="display: flex; align-items: center; gap: 6px"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--warn)"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>Needs a fix {{ health.fix }}</span>
+              <span style="display: flex; align-items: center; gap: 6px"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--muted)"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>Unknown {{ health.unk }}</span>
+              <sc-if value="{{ hasRetired }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ fixAll }}" class="pri" style="margin-left: auto; min-height: 30px; padding: 0 12px; border-radius: 8px; border: none; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer">Use originals for all {{ health.fix }}</button></sc-if>
+            </div>
+          </article>
+        </section>
+        <section style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px">
+          <sc-for list="{{ autoRows }}" as="a" hint-placeholder-count="7">
+            <article class="card lift" style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
+              <div style="display: flex; align-items: center; gap: 12px">
+                <span style="width: 36px; height: 36px; border-radius: 10px; background: var(--panel2); display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="{{ a.d }}"/></svg></span>
+                <div style="flex: 1; min-width: 0"><div style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ a.handle }}</div><div style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted)"><span style="{{ a.dotStyle }}"></span>{{ a.brand }} · {{ a.platform }}</div></div>
+                <button type="button" role="switch" aria-checked="{{ a.aria }}" aria-label="{{ a.label }}" onClick="{{ a.toggle }}" class="press" style="{{ a.track }}"><span style="{{ a.knob }}"></span></button>
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px">
+                <span style="{{ a.modeStyle }}"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px"><path d="{{ a.modeIcon }}"/></svg>{{ a.mode }}</span>
+                <span style="display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px; background: var(--panel2); color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2"/></svg>12:00 · 18:00</span>
+                <span style="display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px; background: var(--panel2); color: var(--muted)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 13px; height: 13px"><path d="M3 11h18v10H3zM7 11V7a5 5 0 0 1 10 0v4"/></svg>Needs approval</span>
+              </div>
+              <sc-if value="{{ a.retired }}" hint-placeholder-val="{{ false }}">
+                <div class="fade" style="display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 10px; background: var(--panel2); font-size: 12.5px">
+                  <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--warn)"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
+                  <span style="flex: 1">Streamer clips no longer runs, so this makes nothing.</span>
+                  <button type="button" onClick="{{ a.fix }}" class="pri" style="min-height: 30px; padding: 0 10px; border-radius: 8px; border: none; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap">Use originals</button>
+                </div>
+              </sc-if>
+            </article>
+          </sc-for>
+        </section>
+      </div>
+    </sc-if>
+
+    <!-- ============ LIBRARY ============ -->
+    <sc-if value="{{ show.library }}" hint-placeholder-val="{{ false }}">
+      <div class="page stg" style="padding: 28px; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px">
+        <article class="card lift" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/></svg></span><div style="flex: 1"><div style="font-weight: 600">Research</div><div style="font-size: 12px; color: var(--muted)">Updated 11 Dec · 99 launches tracked</div></div><span style="font-size: 22px; font-weight: 600">52</span></div>
+          <div role="img" aria-label="Launches 20, hooks 15, memes 15, niche trends 2" style="display: flex; gap: 2px; height: 8px"><span class="gx" style="flex: 20; border-radius: 99px; background: var(--b1)"></span><span class="gx" style="flex: 15; border-radius: 99px; background: var(--b2); animation-delay: .05s"></span><span class="gx" style="flex: 15; border-radius: 99px; background: var(--b3); animation-delay: .1s"></span><span class="gx" style="flex: 2; border-radius: 99px; background: var(--b4); animation-delay: .15s"></span></div>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; font-size: 12.5px; color: var(--muted)"><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 99px; background: var(--b1)"></span>Launches 20</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 99px; background: var(--b2)"></span>Hooks 15</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 99px; background: var(--b3)"></span>Memes 15</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 99px; background: var(--b4)"></span>Niche trends 2</span></div>
+        </article>
+        <article class="card lift" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 11px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/></svg></span><div style="flex: 1"><div style="font-weight: 600">Reel styles</div><div style="font-size: 12px; color: var(--muted)">Benchmarks checked 10 Dec</div></div><span style="font-size: 22px; font-weight: 600">16</span></div>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+            <div style="height: 76px; border-radius: 9px; background: #1F1F5C; color: #F7D154; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px">FREE</div>
+            <div style="height: 76px; border-radius: 9px; background: #0D0D0F; color: #F7D154; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px">10,000</div>
+            <div style="height: 76px; border-radius: 9px; background: #0B1A2E; color: #F06A5D; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; font-family: monospace">NO DATA</div>
+          </div>
+          <div style="font-size: 12.5px; color: var(--muted)">2D motion graphics · Kinetic typography · Futuristic HUD · +13</div>
+        </article>
+        <article class="card lift" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 11px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M3 5h14v14H3zM21 7v12a2 2 0 0 1-2 2H7"/></svg></span><div style="flex: 1"><div style="font-weight: 600">Carousel styles</div><div style="font-size: 12px; color: var(--muted)">Each brand rotates so no look repeats</div></div><span style="font-size: 22px; font-weight: 600">18</span></div>
+          <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px">
+            <div style="height: 56px; border-radius: 7px; background: #3B2A7A"></div><div style="height: 56px; border-radius: 7px; background: #E8F24A"></div><div style="height: 56px; border-radius: 7px; background: #F2E6F0"></div><div style="height: 56px; border-radius: 7px; background: #FFF6D6"></div><div style="height: 56px; border-radius: 7px; background: #EFE7D6"></div><div style="height: 56px; border-radius: 7px; background: #0E2147"></div>
+          </div>
+          <div style="font-size: 12.5px; color: var(--muted)">Aurora · Brutalism · Clay · Doodle · Editorial · HUD · +12</div>
+        </article>
+        <article class="card lift" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 11px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M15 10l5-3v10l-5-3zM3 6h12v12H3z"/></svg></span><div style="flex: 1"><div style="font-weight: 600">Creative Studio templates</div><div style="font-size: 12px; color: var(--muted)">Short-form, 9:16</div></div><span style="font-size: 22px; font-weight: 600">8</span></div>
+          <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
+            <div style="display: flex; justify-content: space-between"><span>Character intro</span><span style="color: var(--muted)">20 s · 4 shots</span></div>
+            <div style="display: flex; justify-content: space-between"><span>Character reel</span><span style="color: var(--muted)">28 s · 5 shots</span></div>
+            <div style="display: flex; justify-content: space-between"><span>Cinematic story</span><span style="color: var(--muted)">45 s · 6 shots</span></div>
+          </div>
+        </article>
+        <article class="card lift" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 11px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg></span><div style="flex: 1"><div style="font-weight: 600">Music</div><div style="font-size: 12px; color: var(--muted)">Trending Instagram tracks · attached only at approval</div></div><span style="font-size: 22px; font-weight: 600">111</span></div>
+          <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12.5px">
+            <div style="display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; gap: 10px; align-items: center"><span>goldengeekofficial</span><span style="height: 8px; border-radius: 99px; background: var(--panel2); overflow: hidden"><span class="gx" style="display: block; height: 8px; width: 100%; border-radius: 99px; background: var(--b1)"></span></span><span style="text-align: right">50</span></div>
+            <div style="display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; gap: 10px; align-items: center"><span>theawarenone</span><span style="height: 8px; border-radius: 99px; background: var(--panel2); overflow: hidden"><span class="gx" style="display: block; height: 8px; width: 72%; border-radius: 99px; background: var(--b3); animation-delay: .05s"></span></span><span style="text-align: right">36</span></div>
+            <div style="display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; gap: 10px; align-items: center"><span>okapigamer</span><span style="height: 8px; border-radius: 99px; background: var(--panel2); overflow: hidden"><span class="gx" style="display: block; height: 8px; width: 50%; border-radius: 99px; background: var(--b2); animation-delay: .1s"></span></span><span style="text-align: right">25</span></div>
+          </div>
+        </article>
+      </div>
+    </sc-if>
+
+    <!-- ============ CHANNELS ============ -->
+    <sc-if value="{{ show.channels }}" hint-placeholder-val="{{ false }}">
+      <div class="page" style="padding: 28px; display: flex; flex-direction: column; gap: 22px">
+        <div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: 13px; color: var(--muted)">{{ channelsLine }}</span><button type="button" class="hov press" style="display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Connect an account</button></div>
+        <sc-for list="{{ brandGroups }}" as="g" hint-placeholder-count="4">
+          <section style="display: flex; flex-direction: column; gap: 10px">
+            <h2 style="margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600"><span style="{{ g.dotStyle }}"></span>{{ g.name }}</h2>
+            <div class="stg" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px">
+              <sc-for list="{{ g.accounts }}" as="ac" hint-placeholder-count="2">
+                <article class="card lift" style="padding: 16px; display: flex; align-items: center; gap: 12px">
+                  <span style="width: 40px; height: 40px; border-radius: 11px; background: var(--panel2); display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="{{ ac.d }}"/></svg></span>
+                  <div style="flex: 1; min-width: 0"><div style="font-weight: 600">{{ ac.handle }}</div><div style="font-size: 12px; color: var(--muted)">{{ ac.platform }} · {{ ac.note }}</div></div>
+                  <span style="display: flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px; border-radius: 99px; background: var(--panel2)"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="width: 12px; height: 12px; color: var(--good)"><path d="M20 6 9 17l-5-5"/></svg>Connected</span>
+                </article>
+              </sc-for>
+            </div>
+          </section>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <!-- ============ ANALYTICS ============ -->
+    <sc-if value="{{ show.analytics }}" hint-placeholder-val="{{ false }}">
+      <div class="page" style="padding: 28px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+        <article class="card" style="flex: 3 1 480px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+          <div><h2 style="margin: 0; font-size: 15px; font-weight: 600">Views across every account</h2><div style="font-size: 12.5px; color: var(--muted)">This chart fills in once analytics are connected. No numbers are shown until then.</div></div>
+          <div aria-hidden="true" style="position: relative; height: 240px; display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); grid-template-rows: 240px; align-items: end; gap: 8px; border-bottom: 1px solid var(--line2)">
+            <div class="sk" style="height: 30%"></div><div class="sk" style="height: 42%"></div><div class="sk" style="height: 38%"></div><div class="sk" style="height: 55%"></div><div class="sk" style="height: 48%"></div><div class="sk" style="height: 62%"></div><div class="sk" style="height: 58%"></div><div class="sk" style="height: 70%"></div><div class="sk" style="height: 64%"></div><div class="sk" style="height: 76%"></div><div class="sk" style="height: 72%"></div><div class="sk" style="height: 84%"></div><div class="sk" style="height: 80%"></div><div class="sk" style="height: 90%"></div>
+            <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center"><span style="padding: 8px 14px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); font-size: 13px; font-weight: 500; box-shadow: var(--shadow-sm)">Waiting for data</span></div>
+          </div>
+        </article>
+        <article class="card" style="flex: 2 1 320px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Connect analytics</h2>
+          <div style="font-size: 12.5px; color: var(--muted)">Two steps. Read-only access: views, watch time and followers.</div>
+          <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: var(--panel)">
+            <span style="width: 36px; height: 36px; border-radius: 10px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M2.5 7.5c.3-1.6 1.6-2.7 3.2-2.8C7.7 4.6 10 4.5 12 4.5s4.3.1 6.3.2c1.6.1 2.9 1.2 3.2 2.8.2 1.4.3 3 .3 4.5s-.1 3.1-.3 4.5c-.3 1.6-1.6 2.7-3.2 2.8-2 .1-4.3.2-6.3.2s-4.3-.1-6.3-.2c-1.6-.1-2.9-1.2-3.2-2.8-.2-1.4-.3-3-.3-4.5s.1-3.1.3-4.5zM10 9l5 3-5 3z"/></svg></span>
+            <div style="flex: 1"><div style="font-weight: 600; font-size: 13.5px">YouTube Analytics</div><div style="font-size: 12px; color: var(--muted)">4 channels</div></div>
+            <button type="button" onClick="{{ connectYt }}" class="{{ ytBtnClass }}" style="{{ ytBtnStyle }}">{{ ytLabel }}</button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 12px; background: var(--panel)">
+            <span style="width: 36px; height: 36px; border-radius: 10px; background: var(--panel2); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM17.5 6.5h.01"/></svg></span>
+            <div style="flex: 1"><div style="font-weight: 600; font-size: 13.5px">Instagram Insights</div><div style="font-size: 12px; color: var(--muted)">3 accounts · unified login</div></div>
+            <button type="button" onClick="{{ connectIg }}" class="{{ igBtnClass }}" style="{{ igBtnStyle }}">{{ igLabel }}</button>
+          </div>
+        </article>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ show.settings }}" hint-placeholder-val="{{ false }}">
+      <div class="page" style="padding: 140px 28px; text-align: center; color: var(--muted)">Settings follow the same patterns once this direction is approved.</div>
+    </sc-if>
+    </div>
+  </main>
+
+  <!-- ============ HELP DRAWER ============ -->
+  <sc-if value="{{ help }}" hint-placeholder-val="{{ false }}">
+    <div class="fade" style="position: absolute; inset: 0; z-index: 25; background: var(--scrim); display: flex; justify-content: flex-end">
+      <button type="button" aria-label="Close guide" onClick="{{ toggleHelp }}" style="flex: 1; border: none; background: transparent; cursor: default"></button>
+      <aside role="dialog" aria-label="How Content Garden works" class="drawer" style="width: 400px; max-width: 100%; box-sizing: border-box; padding: 24px; background: var(--card); border-left: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 20px; overflow-y: auto">
+        <div style="display: flex; align-items: center; gap: 10px"><h2 style="margin: 0; flex: 1; font-size: 17px; font-weight: 600">How it works</h2><button type="button" onClick="{{ toggleHelp }}" aria-label="Close" class="hov" style="width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent; color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column">
+          <sc-for list="{{ guide }}" as="g" hint-placeholder-count="4">
+            <li style="display: flex; gap: 14px">
+              <div style="display: flex; flex-direction: column; align-items: center"><span style="width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ g.icon }}"/></svg></span><span style="flex: 1; width: 1px; min-height: 12px; background: var(--line)"></span></div>
+              <div style="padding-bottom: 18px"><div style="font-weight: 600">{{ g.title }}</div><div style="font-size: 13px; color: var(--muted)">{{ g.body }}</div></div>
+            </li>
+          </sc-for>
+        </ol>
+        <div style="padding: 14px; border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+          <div style="font-weight: 600">Shortcuts</div>
+          <div style="display: flex; justify-content: space-between"><span>Search anything</span><span style="color: var(--muted)">⌘K</span></div>
+          <div style="display: flex; justify-content: space-between"><span>Create a post</span><span style="color: var(--muted)">C</span></div>
+          <div style="display: flex; justify-content: space-between"><span>Approve / next / previous</span><span style="color: var(--muted)">A · J · K</span></div>
+        </div>
+      </aside>
+    </div>
+  </sc-if>
+
+  <!-- ============ SEARCH / CREATE ============ -->
+  <sc-if value="{{ dialog }}" hint-placeholder-val="{{ false }}">
+    <div class="fade" style="position: absolute; inset: 0; z-index: 25; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: 110px">
+      <div role="dialog" aria-label="{{ dialogLabel }}" class="pop" style="width: 620px; max-width: calc(100% - 32px); border-radius: 16px; border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow); overflow: hidden">
+        <div style="display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line)">
+          <svg aria-hidden="true" class="ic" viewBox="0 0 24 24" style="color: var(--muted)"><path d="{{ dialogIcon }}"/></svg>
+          <label for="v5-q" style="position: absolute; left: -9999px">{{ dialogLabel }}</label>
+          <input id="v5-q" type="text" autoFocus="{{ true }}" value="{{ query }}" onChange="{{ onQuery }}" placeholder="{{ placeholder }}" style="flex: 1; min-height: 56px; border: none; background: transparent; color: var(--text); font: inherit; font-size: 15px; outline: none">
+          <button type="button" onClick="{{ closeDialog }}" style="font-size: 11px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer">esc</button>
+        </div>
+        <div style="padding: 6px; display: flex; flex-direction: column; max-height: 400px; overflow-y: auto">
+          <sc-for list="{{ results }}" as="r" hint-placeholder-count="5">
+            <button type="button" onClick="{{ r.run }}" class="hov" style="{{ r.style }}">
+              <span style="width: 32px; height: 32px; border-radius: 9px; background: var(--panel2); display: flex; align-items: center; justify-content: center; flex: none"><svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24"><path d="{{ r.d }}"/></svg></span>
+              <span style="flex: 1; min-width: 0"><span style="display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500">{{ r.label }}</span><span style="display: block; font-size: 12px; color: var(--muted)">{{ r.sub }}</span></span>
+              <span style="font-size: 11.5px; color: var(--muted)">{{ r.hint }}</span>
+            </button>
+          </sc-for>
+          <sc-if value="{{ noResults }}" hint-placeholder-val="{{ false }}"><div style="padding: 24px; text-align: center; color: var(--muted)">No match. Try a brand, a post title, or “theme”.</div></sc-if>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ============ TOAST ============ -->
+  <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+    <div role="status" class="toast" style="position: absolute; z-index: 40; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--text); color: var(--card); box-shadow: var(--shadow); font-size: 13px; white-space: nowrap">
+      <svg aria-hidden="true" class="ic-sm" viewBox="0 0 24 24" style="color: var(--good)"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3"/></svg>
+      <span>{{ toastMsg }}</span>
+      <sc-if value="{{ toastUndo }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ undo }}" style="border: none; background: none; padding: 0 0 0 4px; color: var(--card); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer">Undo</button></sc-if>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"startTheme":{"editor":"enum","options":["dark","light","auto"],"default":"dark"},"startScreen":{"editor":"enum","options":["home","content","review","calendar","analytics","automations","library","channels"],"default":"home"},"$preview":{"width":1440,"height":1560}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      theme: props.startTheme || 'dark', screen: props.startScreen || 'home', loading: false,
+      collapsed: false, brand: 'all', brandMenu: false, notif: false, help: false,
+      dialog: null, query: '', cq: '', nightly: false, tab: 'all', chartView: 'chart',
+      sel: 0, off: {}, nextSlot: 0, toast: null, seq: 0, autoOff: {}, fixed: {},
+      approvedNew: 0, prunedNew: 0, yt: false, ig: false, p: 1,
+      activity: [
+        { icon: 'flask', title: 'Research tracker updated', sub: '99 candidates checked · newest 20 kept', when: '11 Dec' },
+        { icon: 'trend', title: 'Hook scout browsed 29 reels', sub: '15 hook formats and 15 memes saved', when: '11 Dec' },
+        { icon: 'film', title: 'Reel style benchmarks checked', sub: '16 styles shared by every brand', when: '10 Dec' },
+        { icon: 'music', title: '111 Instagram tracks saved', sub: 'goldengeekofficial, okapigamer, theawarenone', when: '9 Dec' },
+        { icon: 'check', title: 'Last nightly run finished', sub: 'Ran at 20:00', when: '8 Dec' }
+      ],
+      items: [
+        { id: 'c1', title: 'Its report said it wouldn’t. It already had.', brand: 'gg', kind: 'reel', format: 'Reel · originals', platforms: ['YouTube', 'Instagram'], status: 'review' },
+        { id: 'c2', title: 'Fortnite just added a CONTINUE? screen', brand: 'ok', kind: 'reel', format: 'Reel', platforms: ['Instagram'], status: 'review' },
+        { id: 'c3', title: 'Google says its new transcriber hears through noise. We tested one messy clip.', brand: 'gg', kind: 'idea', format: 'Idea · Gemini Transcribe 1', platforms: ['YouTube', 'Instagram'], status: 'idea' },
+        { id: 'c4', title: 'One AI model reads five kinds of brain scans. Is it really universal?', brand: 'gg', kind: 'idea', format: 'Idea · Universal Brain Model (Meta)', platforms: ['YouTube', 'Instagram'], status: 'idea' },
+        { id: 'c5', title: '[Uploaded post title]', brand: 'cc', kind: 'reel', format: 'Reel', platforms: ['YouTube'], status: 'uploaded' },
+        { id: 'c6', title: '[Uploaded post title]', brand: 'cc', kind: 'reel', format: 'Reel', platforms: ['YouTube'], status: 'uploaded' },
+        { id: 'c7', title: '[Published post title]', brand: 'cc', kind: 'reel', format: 'Reel', platforms: ['YouTube'], status: 'published' },
+        { id: 'c8', title: '[Published post title]', brand: 'cc', kind: 'reel', format: 'Reel', platforms: ['YouTube'], status: 'published' }
+      ]
+    };
+  }
+  componentDidUpdate(prev) {
+    if (prev.startTheme !== this.props.startTheme && this.props.startTheme) this.setState({ theme: this.props.startTheme });
+    if (prev.startScreen !== this.props.startScreen && this.props.startScreen) this.setState({ screen: this.props.startScreen });
+  }
+  componentDidMount() { this.countUp(); }
+  componentWillUnmount() { clearTimeout(this.t1); clearTimeout(this.t2); if (this.raf) cancelAnimationFrame(this.raf); }
+  countUp() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    let reduce = false;
+    try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+    if (reduce || typeof requestAnimationFrame !== 'function') { this.setState({ p: 1 }); return; }
+    const start = Date.now();
+    const step = () => {
+      const t = Math.min(1, (Date.now() - start) / 800);
+      this.setState({ p: 1 - Math.pow(1 - t, 3) });
+      if (t < 1) this.raf = requestAnimationFrame(step);
+    };
+    this.setState({ p: 0 });
+    this.raf = requestAnimationFrame(step);
+  }
+  flash(msg, undo) {
+    clearTimeout(this.t1);
+    this.setState({ toast: { msg: msg, undo: undo || null } });
+    this.t1 = setTimeout(() => this.setState({ toast: null }), 4500);
+  }
+  log(icon, title, sub) { this.setState({ activity: [{ icon: icon, title: title, sub: sub, when: 'Just now' }].concat(this.state.activity).slice(0, 6) }); }
+  patch(id, ch) { this.setState({ items: this.state.items.map((it) => (it.id === id ? Object.assign({}, it, ch) : it)) }); }
+  nav(screen, extra) {
+    clearTimeout(this.t2);
+    this.setState(Object.assign({ screen: screen, loading: true, dialog: null, query: '', brandMenu: false, notif: false, help: false }, extra || {}));
+    this.t2 = setTimeout(() => { this.setState({ loading: false }); if (screen === 'home') this.countUp(); }, 380);
+  }
+  renderVals() {
+    const s = this.state;
+    const I = {
+      home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+      content: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+      review: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+      calendar: 'M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+      analytics: 'M3 3v18h18M7 16v-4M12 16V8M17 16v-7',
+      automations: 'M13 2 3 14h9l-1 8 10-12h-9z',
+      library: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5V21h16',
+      channels: 'M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M12 12h.01',
+      settings: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
+      idea: 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z',
+      draft: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+      clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
+      upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
+      check: 'M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3',
+      alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
+      flask: 'M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3',
+      trend: 'M22 7l-8.5 8.5-5-5L2 17M16 7h6v6',
+      film: 'M3 3h18v18H3zM7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4',
+      music: 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+      moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
+      sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
+      auto: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 2v20',
+      search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3',
+      plus: 'M12 5v14M5 12h14',
+      reel: 'M15 10l5-3v10l-5-3zM3 6h12v12H3z',
+      carousel: 'M3 5h14v14H3zM21 7v12a2 2 0 0 1-2 2H7',
+      tick: 'M20 6 9 17l-5-5',
+      dot: 'M12 12h.01',
+      YouTube: 'M2.5 7.5c.3-1.6 1.6-2.7 3.2-2.8C7.7 4.6 10 4.5 12 4.5s4.3.1 6.3.2c1.6.1 2.9 1.2 3.2 2.8.2 1.4.3 3 .3 4.5s-.1 3.1-.3 4.5c-.3 1.6-1.6 2.7-3.2 2.8-2 .1-4.3.2-6.3.2s-4.3-.1-6.3-.2c-1.6-.1-2.9-1.2-3.2-2.8-.2-1.4-.3-3-.3-4.5s.1-3.1.3-4.5zM10 9l5 3-5 3z',
+      Instagram: 'M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM17.5 6.5h.01'
+    };
+    const B = [
+      { id: 'gg', name: 'Golden Geeks', color: 'var(--b1)', accounts: [{ platform: 'YouTube', handle: 'Golden Geeks', mode: 'originals', note: 'Originals' }, { platform: 'Instagram', handle: '@goldengeekofficial', mode: 'originals', note: 'Unified login · 50 tracks' }] },
+      { id: 'ok', name: 'Okapi Gamer', color: 'var(--b2)', accounts: [{ platform: 'YouTube', handle: 'Okapi Gamer', mode: 'streamer', note: 'Streamer clips' }, { platform: 'Instagram', handle: '@okapigamer', mode: 'streamer', note: 'Unified login · 25 tracks' }] },
+      { id: 'aw', name: 'The Aware One', color: 'var(--b3)', accounts: [{ platform: 'YouTube', handle: 'The Aware One', mode: 'streamer', note: 'Streamer clips' }, { platform: 'Instagram', handle: '@theawarenone', mode: 'streamer', note: 'Unified login · 36 tracks' }] },
+      { id: 'cc', name: 'Chilled Clips', color: 'var(--b4)', accounts: [{ platform: 'YouTube', handle: 'chilled clips', mode: 'unknown', note: '[Mode]' }] }
+    ];
+    const brandOf = (id) => B.find((b) => b.id === id) || { name: '[Brand]', color: 'var(--bar)', accounts: [] };
+    const dot = (color, size) => 'width: ' + (size || 8) + 'px; height: ' + (size || 8) + 'px; border-radius: 99px; flex: none; background: ' + color + ';';
+    const inBrand = (it) => s.brand === 'all' || it.brand === s.brand;
+    const items = s.items.filter(inBrand);
+    const review = items.filter((i) => i.status === 'review');
+    const sel = Math.min(s.sel, Math.max(review.length - 1, 0));
+    const cur = review[sel] || s.items[0];
+    const on = (it) => it.platforms.filter((p, i) => !s.off[it.id + ':' + i]);
+    const nOn = on(cur).length;
+    const days = ['Fri 11', 'Sat 12', 'Sun 13', 'Mon 14', 'Tue 15', 'Wed 16', 'Thu 17'];
+    const slotName = (n) => days[1 + Math.floor(n / 2)] + ' · ' + (n % 2 ? '18:00' : '12:00');
+    const goTo = (k, extra) => () => this.nav(k, extra);
+    const track = (v) => 'position: relative; width: 42px; height: 24px; flex: none; border-radius: 99px; border: none; cursor: pointer; transition: background-color .2s ease; background: ' + (v ? 'var(--accent)' : 'var(--line2)') + ';';
+    const knob = (v) => 'position: absolute; top: 3px; left: ' + (v ? '21px' : '3px') + '; width: 18px; height: 18px; border-radius: 99px; background: #FFFFFF; transition: left .22s cubic-bezier(.2,.8,.2,1); box-shadow: 0 1px 3px #00000059;';
+
+    // actions
+    const approveItem = (it) => {
+      const n = on(it).length; if (!n) return;
+      const slot = this.state.nextSlot;
+      this.patch(it.id, { status: 'scheduled', slot: slot, live: on(it) });
+      this.setState({ nextSlot: slot + 1, sel: 0, approvedNew: this.state.approvedNew + n });
+      this.log('check', 'Approved “' + it.title.slice(0, 34) + (it.title.length > 34 ? '…' : '') + '”', 'Scheduled for ' + slotName(slot));
+      this.flash('Scheduled for ' + slotName(slot) + '.', () => { this.patch(it.id, { status: 'review', slot: null }); this.setState({ nextSlot: slot, approvedNew: Math.max(0, this.state.approvedNew - n), toast: null, activity: this.state.activity.slice(1) }); });
+    };
+    const reject = () => {
+      if (!review.length) return;
+      const it = cur;
+      this.patch(it.id, { status: 'draft' });
+      this.setState({ prunedNew: this.state.prunedNew + it.platforms.length });
+      this.flash('Moved back to drafts.', () => { this.patch(it.id, { status: 'review' }); this.setState({ prunedNew: Math.max(0, this.state.prunedNew - it.platforms.length), toast: null }); });
+    };
+    const toggleNightly = () => { const v = !this.state.nightly; this.setState({ nightly: v, notif: false }); this.log('moon', v ? 'Nightly drafting turned on' : 'Nightly drafting turned off', v ? 'Next run tonight at 20:00' : 'No drafts will arrive on their own'); this.flash(v ? 'Nightly drafting on. Next run 8:00 PM.' : 'Nightly drafting off.'); };
+    const draftFrom = (title, source) => () => {
+      const id = 'n' + (this.state.seq + 1), brand = this.state.brand === 'all' ? 'gg' : this.state.brand;
+      this.setState({ seq: this.state.seq + 1, items: [{ id: id, title: title, brand: brand, kind: 'reel', format: 'Draft · ' + source, platforms: ['YouTube', 'Instagram'], status: 'draft' }].concat(this.state.items) });
+      this.log('draft', 'Draft created', title.slice(0, 44) + (title.length > 44 ? '…' : ''));
+      this.flash('Draft created for ' + brandOf(brand).name + '.');
+    };
+    const newDraft = (title, format, kind) => () => {
+      const id = 'n' + (this.state.seq + 1), brand = this.state.brand === 'all' ? 'gg' : this.state.brand;
+      this.setState({ seq: this.state.seq + 1, items: [{ id: id, title: title, brand: brand, kind: kind, format: format, platforms: ['YouTube', 'Instagram'], status: 'draft' }].concat(this.state.items) });
+      this.nav('content', { tab: 'ideas' });
+      this.log('draft', 'Draft created', format + ' for ' + brandOf(brand).name);
+      this.flash('Draft created. Open it in Creative Studio to finish.');
+    };
+
+    // sidebar
+    const ex = !s.collapsed;
+    const navBtn = (k, label, icon, badge, badgeKind, tipText) => {
+      const active = s.screen === k || (k === 'content' && s.screen === 'review');
+      return {
+        label: label, icon: icon, go: goTo(k), showLabel: ex, current: active ? 'page' : 'false',
+        tipText: tipText || label, cls: 'hov press tip tip-r' + (ex ? ' tip-off' : ''),
+        hasBadge: !!badge, badge: badge || '',
+        badgeStyle: badgeKind === 'dot' ? 'width: 7px; height: 7px; border-radius: 99px; background: var(--warn);' + (ex ? '' : ' position: absolute; top: 8px; right: 8px;') : 'font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--accent); color: var(--on-accent);' + (ex ? '' : ' position: absolute; top: 2px; right: 2px; padding: 0 5px;'),
+        style: 'position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 ' + (ex ? '10px' : '0') + '; justify-content: ' + (ex ? 'flex-start' : 'center') + '; border-radius: 9px; border: none; font: inherit; font-size: 13.5px; cursor: pointer; ' + (active ? 'background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line);' : 'background: transparent; color: var(--muted);')
+      };
+    };
+    const accounts = [];
+    B.forEach((b) => b.accounts.forEach((a, i) => accounts.push(Object.assign({ key: b.id + i, brand: b.id, brandName: b.name, color: b.color }, a))));
+    const visAcc = accounts.filter((a) => s.brand === 'all' || a.brand === s.brand);
+    const retired = visAcc.filter((a) => a.mode === 'streamer' && !s.fixed[a.key]);
+    const unknown = visAcc.filter((a) => a.mode === 'unknown');
+    const reviewUploads = review.reduce((n, i) => n + i.platforms.length, 0);
+    const navWork = [
+      navBtn('home', 'Home', I.home, null, null, 'Home · your day at a glance'),
+      navBtn('content', 'Content', I.content, review.length ? String(review.length) : null, 'count', 'Content · every post, every platform'),
+      navBtn('calendar', 'Calendar', I.calendar, null, null, 'Calendar · posting slots'),
+      navBtn('analytics', 'Analytics', I.analytics, null, null, 'Analytics · performance')
+    ];
+    const navSetup = [
+      navBtn('automations', 'Automations', I.automations, retired.length ? ' ' : null, 'dot', 'Automations · what runs on its own'),
+      navBtn('library', 'Library', I.library, null, null, 'Library · research, styles, music'),
+      navBtn('channels', 'Channels', I.channels, null, null, 'Channels · connected accounts')
+    ];
+    const navSettings = navBtn('settings', 'Settings', I.settings, null, null, 'Settings');
+    const curB = B.find((b) => b.id === s.brand);
+
+    // page meta
+    const meta = {
+      home: ['Home', 'What needs you, and how your studio is doing', I.home],
+      content: ['Content', 'Every post on every platform, from idea to published', I.content],
+      review: ['Approval', 'Check each post before it goes out', I.review],
+      calendar: ['Calendar', 'Posting slots for the week', I.calendar],
+      analytics: ['Analytics', 'Views, watch time and followers across accounts', I.analytics],
+      automations: ['Automations', 'What runs on its own. Nothing publishes without approval.', I.automations],
+      library: ['Library', 'What your posts are made from · shared by every brand', I.library],
+      channels: ['Channels', 'Brands and their connected accounts', I.channels],
+      settings: ['Settings', 'Preferences', I.settings]
+    }[s.screen];
+
+    // notifications
+    const notifs = [];
+    if (review.length) notifs.push({ icon: I.review, text: review.length + (review.length === 1 ? ' post needs' : ' posts need') + ' approval', sub: 'Going to ' + reviewUploads + ' accounts', run: goTo('review'), tone: 'var(--accent-text)' });
+    if (retired.length) notifs.push({ icon: I.alert, text: retired.length + ' automations make nothing', sub: 'They still use streamer clips', run: goTo('automations'), tone: 'var(--warn)' });
+    if (!s.nightly) notifs.push({ icon: I.moon, text: 'Nightly drafting is off', sub: 'Turn it on so drafts arrive by morning', run: () => { this.setState({ notif: false }); toggleNightly(); }, tone: 'var(--muted)' });
+    if (!(s.yt && s.ig)) notifs.push({ icon: I.analytics, text: 'Analytics not connected', sub: 'Connect YouTube and Instagram', run: goTo('analytics'), tone: 'var(--muted)' });
+    notifs.forEach((n) => { n.iconStyle = 'width: 30px; height: 30px; border-radius: 8px; background: var(--panel2); color: ' + n.tone + '; display: flex; align-items: center; justify-content: center; flex: none;'; });
+
+    // KPIs
+    const approvedT = 15 + s.approvedNew, prunedT = 14 + s.prunedNew;
+    const rate = Math.round(approvedT / (approvedT + prunedT) * 100);
+    const scheduled = s.items.filter((i) => i.status === 'scheduled' && inBrand(i));
+    const filled = scheduled.reduce((n, i) => n + (i.live || i.platforms).length, 0);
+    const total = visAcc.length * 2 * 6;
+    const C = 163.4;
+    const k = {
+      waiting: review.length, waitingUnit: review.length === 1 ? 'post' : 'posts',
+      waitingSub: review.length ? 'Going to ' + reviewUploads + ' accounts on YouTube and Instagram' : 'Nothing is waiting on you',
+      rate: rate + '%', rateAria: 'Approval rate ' + rate + ' percent',
+      rateBar: 'display: block; height: 8px; border-radius: 99px; background: var(--accent); width: ' + rate + '%;',
+      rateSub: approvedT + ' approved · ' + prunedT + ' sent back, all time',
+      slots: filled + ' of ' + total, slotsSub: visAcc.length + ' accounts × 2 slots × 6 days',
+      slotsAria: filled + ' of ' + total + ' slots filled', ringDash: (C * filled / Math.max(total, 1)).toFixed(1) + ' ' + C,
+      ringOpacity: filled ? '1' : '0',
+      waitingAnim: Math.round(review.length * s.p), pubAnim: Math.round(11 * s.p), rateAnim: Math.round(rate * s.p) + '%'
+    };
+
+    // pipeline
+    const cnt = (f) => items.filter(f).length;
+    const pubCount = s.brand === 'all' ? 11 : (s.brand === 'cc' ? 5 : 0);
+    const stages = [
+      { id: 'ideas', label: 'Ideas', icon: I.idea, v: cnt((i) => i.status === 'idea') },
+      { id: 'ideas', label: 'Drafts', icon: I.draft, v: cnt((i) => i.status === 'draft') },
+      { id: 'review', label: 'Needs approval', icon: I.review, v: review.length, hot: true },
+      { id: 'scheduled', label: 'Scheduled', icon: I.clock, v: cnt((i) => i.status === 'scheduled') },
+      { id: 'scheduled', label: 'Uploaded', icon: I.upload, v: cnt((i) => i.status === 'uploaded') },
+      { id: 'published', label: 'Published', icon: I.check, v: pubCount }
+    ];
+    const max = Math.max.apply(null, stages.map((x) => x.v).concat([1]));
+    const pipe = stages.map((x, i) => ({
+      label: x.label, icon: x.icon, value: x.v, tip: x.label + ' · ' + x.v + (x.v === 1 ? ' post' : ' posts'),
+      aria: x.label + ', ' + x.v + ' posts. Open list.',
+      barStyle: 'display: block; width: 24px; height: ' + Math.max(x.v ? 6 : 2, Math.round(x.v / max * 160)) + 'px; border-radius: 4px 4px 0 0; animation-delay: ' + (i * 60) + 'ms; background: ' + (x.hot && x.v ? 'var(--accent)' : 'var(--bar)') + ';',
+      pick: goTo('content', { tab: x.id })
+    }));
+    const segBtn = (a) => 'width: 30px; height: 28px; border-radius: 6px; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; ' + (a ? 'background: var(--card); color: var(--text); box-shadow: var(--shadow-sm);' : 'background: transparent; color: var(--muted);');
+
+    // setup checklist
+    const steps = [
+      { label: 'Approve waiting posts', sub: review.length ? reviewUploads + ' uploads are ready' : 'Done', done: review.length === 0, actionLabel: 'Review', action: goTo('review') },
+      { label: 'Fix automations', sub: retired.length ? retired.length + ' accounts still use streamer clips' : 'Every account makes originals', done: retired.length === 0, actionLabel: 'Fix', action: goTo('automations') },
+      { label: 'Turn on nightly drafting', sub: s.nightly ? 'Runs at 20:00' : 'Drafts arrive by morning', done: s.nightly, actionLabel: 'Turn on', action: toggleNightly },
+      { label: 'Connect analytics', sub: s.yt && s.ig ? 'Connected' : 'YouTube and Instagram', done: s.yt && s.ig, actionLabel: 'Connect', action: goTo('analytics') }
+    ];
+    const doneN = steps.filter((x) => x.done).length;
+    const setup = {
+      line: doneN + ' of 4 done' + (doneN === 4 ? ' · all set' : ' · about 2 minutes left'),
+      aria: doneN + ' of 4 setup steps done', ringDash: (C * doneN / 4).toFixed(1) + ' ' + C, ringOpacity: doneN ? '1' : '0',
+      items: steps.map((x) => ({
+        label: x.label, sub: x.sub, todo: !x.done, action: x.action, actionLabel: x.actionLabel,
+        mark: x.done ? I.tick : I.dot,
+        checkStyle: 'width: 24px; height: 24px; border-radius: 99px; flex: none; display: flex; align-items: center; justify-content: center; ' + (x.done ? 'background: var(--good); color: #FFFFFF;' : 'border: 1.5px solid var(--line2); color: transparent;'),
+        labelStyle: 'display: block; font-size: 13.5px; font-weight: 500; ' + (x.done ? 'color: var(--muted); text-decoration: line-through;' : '')
+      }))
+    };
+
+    const plat = (p) => ({ name: p, d: I[p] });
+    const queue = review.map((it, i) => ({ title: it.title, brand: brandOf(it.brand).name, dotStyle: dot(brandOf(it.brand).color), plats: it.platforms.map(plat), approve: () => approveItem(it), open: goTo('review', { sel: i }) }));
+
+    const actIcon = { flask: I.flask, trend: I.trend, film: I.film, music: I.music, check: I.check, draft: I.draft, moon: I.moon, alert: I.alert };
+    const activity = s.activity.map((a, i) => ({ title: a.title, sub: a.sub, when: a.when, icon: actIcon[a.icon] || I.dot, iconStyle: 'width: 26px; height: 26px; border-radius: 99px; flex: none; display: flex; align-items: center; justify-content: center; ' + (a.when === 'Just now' ? 'background: var(--accent-soft); color: var(--accent-text);' : 'background: var(--panel2); color: var(--muted);') }));
+
+    const hookData = [['Identity call-out', 123000, '123K'], ['Analogy', 18000, '18K'], ['Before / after', 17300, '17.3K'], ['Myth vs fact', 6738, '6.7K']];
+    const hooks = hookData.map((h, i) => ({
+      label: h[0], value: h[2], tip: h[0] + ' · ' + h[1].toLocaleString('en-US') + ' shares',
+      barStyle: 'display: block; height: 18px; border-radius: 0 4px 4px 0; animation-delay: ' + (i * 70) + 'ms; width: ' + Math.max(2, h[1] / 123000 * 100).toFixed(1) + '%; background: ' + (i === 0 ? 'var(--accent)' : 'var(--bar)') + ';',
+      use: draftFrom('[New reel using the “' + h[0].toLowerCase() + '” hook]', h[0] + ' hook')
+    }));
+    const launches = [
+      { title: 'Gemini Transcribe 1 and Transcribe Live 1', sub: 'Google says it beats prior models on noisy calls · 244 comments', pts: 427, hook: 'Google says its new transcriber hears through noise. We tested one messy clip.' },
+      { title: 'Universal Brain Model (Meta)', sub: 'One encoder for five brain-recording devices · 221 comments', pts: 330, hook: 'One AI model reads five kinds of brain scans. Is it really universal?' }
+    ].map((l, i) => ({ title: l.title, sub: l.sub, points: l.pts + ' pts', barStyle: 'display: block; height: 6px; border-radius: 99px; background: var(--accent); animation-delay: ' + (i * 80) + 'ms; width: ' + Math.round(l.pts / 427 * 100) + '%;', draft: draftFrom(l.hook, 'research') }));
+
+    // content table
+    const statusMeta = {
+      idea: ['Idea', I.idea, 'var(--muted)'], draft: ['Draft', I.draft, 'var(--muted)'], review: ['Needs approval', I.review, 'var(--accent-text)'],
+      scheduled: ['Scheduled', I.clock, 'var(--accent-text)'], uploaded: ['Uploaded · private', I.upload, 'var(--muted)'], published: ['Published', I.check, 'var(--good)']
+    };
+    const tabDefs = [
+      { id: 'all', label: 'All', icon: I.content, f: () => true },
+      { id: 'review', label: 'Needs approval', icon: I.review, f: (i) => i.status === 'review' },
+      { id: 'ideas', label: 'Ideas & drafts', icon: I.idea, f: (i) => i.status === 'idea' || i.status === 'draft' },
+      { id: 'scheduled', label: 'Scheduled', icon: I.clock, f: (i) => i.status === 'scheduled' || i.status === 'uploaded' },
+      { id: 'published', label: 'Published', icon: I.check, f: (i) => i.status === 'published' }
+    ];
+    const tab = tabDefs.find((t) => t.id === s.tab) || tabDefs[0];
+    const tabs = tabDefs.map((t) => {
+      const a = s.tab === t.id;
+      return {
+        label: t.label, icon: t.icon, count: String(t.id === 'published' ? (s.brand === 'all' ? 11 : items.filter(t.f).length) : items.filter(t.f).length), aria: a ? 'true' : 'false',
+        pick: () => this.setState({ tab: t.id }),
+        style: 'display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: 9px; font: inherit; font-size: 13px; cursor: pointer; ' + (a ? 'border: 1px solid var(--line2); background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm);' : 'border: 1px solid transparent; background: transparent; color: var(--muted);'),
+        countStyle: 'font-size: 11.5px; padding: 0 6px; border-radius: 99px; ' + (a ? 'background: var(--panel2); color: var(--text);' : 'background: var(--panel2); color: var(--muted);')
+      };
+    });
+    const cq = (s.cq || '').trim().toLowerCase();
+    const rows = items.filter(tab.f).filter((it) => !cq || (it.title + ' ' + brandOf(it.brand).name).toLowerCase().indexOf(cq) !== -1).map((it) => {
+      const m = statusMeta[it.status];
+      const idx = review.indexOf(it);
+      return {
+        title: it.title, format: it.format + (it.status === 'scheduled' ? ' · ' + slotName(it.slot) : ''), brand: brandOf(it.brand).name, dotStyle: dot(brandOf(it.brand).color),
+        kindIcon: it.kind === 'idea' ? I.idea : (it.kind === 'carousel' ? I.carousel : I.reel),
+        plats: (it.live || it.platforms).map(plat), status: m[0], statusIcon: m[1],
+        pillStyle: 'display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; background: var(--panel2); font-size: 12.5px; color: var(--text); white-space: nowrap;',
+        pillIconStyle: 'width: 13px; height: 13px; color: ' + m[2] + ';',
+        actLabel: it.status === 'review' ? 'Review' : it.status === 'idea' ? 'Draft it' : it.status === 'scheduled' ? 'See slot' : 'Open',
+        act: it.status === 'review' ? goTo('review', { sel: idx }) : it.status === 'idea' ? () => { this.patch(it.id, { status: 'draft', kind: 'reel', format: 'Draft · from research' }); this.flash('Draft created.'); } : it.status === 'scheduled' ? goTo('calendar') : () => this.flash('Opens in Creative Studio.')
+      };
+    });
+
+    // review details
+    const curAcc = brandOf(cur.brand).accounts;
+    const curDests = cur.platforms.map((p, i) => {
+      const key = cur.id + ':' + i, active = !s.off[key];
+      const acc = curAcc.find((a) => a.platform === p);
+      return {
+        label: (acc ? acc.handle : p), icon: I[p], aria: active ? 'true' : 'false',
+        chipStyle: 'display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 10px; font: inherit; font-size: 13px; cursor: pointer; transition: all .15s ease; ' + (active ? 'border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text);' : 'border: 1px dashed var(--line2); background: transparent; color: var(--muted); text-decoration: line-through;'),
+        checkStyle: 'color: var(--accent-text); opacity: ' + (active ? '1' : '0') + '; transition: opacity .15s ease;',
+        toggle: () => this.setState({ off: Object.assign({}, this.state.off, { [key]: active }) })
+      };
+    });
+
+    // calendar
+    const perSlot = visAcc.length;
+    const calCells = [];
+    [0, 1].forEach((t) => {
+      calCells.push({ isLabel: true, isSlot: false, time: t ? '18:00' : '12:00', items: [], style: '', canAdd: false, past: false, cap: '', capStyle: '' });
+      days.forEach((d, di) => {
+        const inCell = scheduled.filter((i) => 1 + Math.floor(i.slot / 2) === di && i.slot % 2 === t);
+        const used = inCell.reduce((n, i) => n + (i.live || i.platforms).length, 0);
+        const its = inCell.map((i) => ({ title: i.title, where: brandOf(i.brand).name + ' · ' + (i.live || i.platforms).join(' + '), style: 'display: block; padding: 8px 8px 8px 10px; border-radius: 9px; background: var(--panel2); border-left: 3px solid ' + brandOf(i.brand).color + '; font-size: 12.5px; line-height: 1.35;' }));
+        const past = di === 0;
+        calCells.push({
+          isLabel: false, isSlot: true, time: '', items: its, past: past, canAdd: !past,
+          cap: past ? '' : (perSlot - used) + ' of ' + perSlot + ' open',
+          capStyle: past ? 'display: none;' : 'font-size: 11.5px; color: var(--muted);',
+          add: () => this.setState({ dialog: 'create', query: '' }), addLabel: 'Create a post for ' + d + ' at ' + (t ? '18:00' : '12:00'),
+          style: 'position: relative; min-height: 104px; padding: 8px; border-radius: 11px; display: flex; flex-direction: column; gap: 6px; ' + (past ? 'background: var(--panel); opacity: .55;' : 'border: 1px solid var(--line); background: var(--panel);')
+        });
+      });
+    });
+    const dayFill = days.map((d, di) => scheduled.filter((i) => 1 + Math.floor(i.slot / 2) === di).reduce((n, i) => n + (i.live || i.platforms).length, 0));
+
+    // automations
+    const autoRows = visAcc.map((a) => {
+      const active = !s.autoOff[a.key];
+      const mode = s.fixed[a.key] ? 'originals' : a.mode;
+      const modeTxt = { originals: 'Originals', streamer: 'Streamer clips', unknown: '[Mode]' }[mode];
+      return {
+        handle: a.handle, platform: a.platform, d: I[a.platform], brand: a.brandName, dotStyle: dot(a.color, 7),
+        mode: modeTxt, modeIcon: mode === 'originals' ? I.tick : (mode === 'streamer' ? I.alert : I.dot),
+        modeStyle: 'display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px; background: var(--panel2); color: ' + (mode === 'streamer' ? 'var(--warn-text)' : 'var(--text)') + ';',
+        retired: mode === 'streamer',
+        fix: () => { this.setState({ fixed: Object.assign({}, this.state.fixed, { [a.key]: true }) }); this.log('check', a.handle + ' now makes originals', a.brandName + ' · ' + a.platform); this.flash(a.handle + ' now makes originals.', () => { const f = Object.assign({}, this.state.fixed); delete f[a.key]; this.setState({ fixed: f, toast: null }); }); },
+        aria: active ? 'true' : 'false', label: 'Automation for ' + a.handle, track: track(active), knob: knob(active),
+        toggle: () => this.setState({ autoOff: Object.assign({}, this.state.autoOff, { [a.key]: active }) })
+      };
+    });
+    const fixAll = () => {
+      const keys = retired.map((a) => a.key); if (!keys.length) return;
+      const f = Object.assign({}, this.state.fixed); keys.forEach((k2) => { f[k2] = true; });
+      this.setState({ fixed: f });
+      this.log('check', keys.length + ' accounts switched to originals', 'Automations will make posts again');
+      this.flash(keys.length + ' accounts now make originals.', () => { const g = Object.assign({}, this.state.fixed); keys.forEach((k2) => { delete g[k2]; }); this.setState({ fixed: g, toast: null }); });
+    };
+    const insights = [];
+    insights.push({ text: 'Identity call-out hooks were shared about 6.8× more than the next format (123K vs 18K).', action: 'Draft one now', run: draftFrom('[New reel using the “identity call-out” hook]', 'identity call-out hook') });
+    if (retired.length) insights.push({ text: retired.length + ' of ' + visAcc.length + ' accounts make nothing because streamer clips no longer runs.', action: 'Fix all ' + retired.length, run: fixAll });
+    if (review.length) insights.push({ text: 'Approving the waiting posts fills ' + reviewUploads + ' of tomorrow’s ' + visAcc.length * 2 + ' slots.', action: 'Review now', run: goTo('review') });
+    else if (!s.nightly) insights.push({ text: 'The queue is empty. Nightly drafting would refill it by morning.', action: 'Turn on', run: toggleNightly });
+    const strip = review.map((it, i) => ({
+      title: it.title.length > 40 ? it.title.slice(0, 40) + '…' : it.title, brand: brandOf(it.brand).name, dotStyle: dot(brandOf(it.brand).color, 7),
+      current: i === sel ? 'true' : 'false', pick: () => this.setState({ sel: i }),
+      style: 'display: flex; align-items: center; gap: 10px; width: 230px; padding: 8px; border-radius: 11px; font: inherit; color: var(--text); cursor: pointer; ' + (i === sel ? 'border: 1px solid var(--accent); background: var(--accent-soft);' : 'border: 1px solid var(--line); background: var(--card);')
+    }));
+    const okN = visAcc.length - retired.length - unknown.length;
+    const health = {
+      total: visAcc.length, ok: okN, fix: retired.length, unk: unknown.length,
+      aria: okN + ' ready, ' + retired.length + ' need a fix, ' + unknown.length + ' unknown',
+      okStyle: 'flex: ' + okN + '; border-radius: 99px; background: var(--good);' + (okN ? '' : ' display: none;'),
+      fixStyle: 'flex: ' + retired.length + '; border-radius: 99px; background: var(--warn); animation-delay: .08s;' + (retired.length ? '' : ' display: none;'),
+      unkStyle: 'flex: ' + unknown.length + '; border-radius: 99px; background: var(--bar); animation-delay: .16s;' + (unknown.length ? '' : ' display: none;')
+    };
+    const nightly = {
+      aria: s.nightly ? 'true' : 'false', track: track(s.nightly), knob: knob(s.nightly),
+      title: s.nightly ? 'Nightly drafting on' : 'Nightly drafting off', line: s.nightly ? 'Next run tonight · 20:00' : 'Turn on in Automations',
+      long: s.nightly ? 'On · turns research and templates into drafts at 20:00. The Mac must be awake.' : 'Off · turn on to get fresh drafts every morning.',
+      dotStyle: 'width: 8px; height: 8px; border-radius: 99px; flex: none; background: ' + (s.nightly ? 'var(--good)' : 'var(--bar)') + ';'
+    };
+
+    // dialog
+    const q = (s.query || '').trim().toLowerCase();
+    let list;
+    if (s.dialog === 'create') {
+      list = [
+        { label: 'Cinematic story reel', sub: '9:16 · 45 s · 6 shots · wide, slow, composed', hint: 'Template', d: I.reel, run: newDraft('Untitled reel', 'Reel · Cinematic story', 'reel') },
+        { label: 'Character reel', sub: '9:16 · 28 s · 5 shots · a character talks to camera', hint: 'Template', d: I.reel, run: newDraft('Untitled reel', 'Reel · Character reel', 'reel') },
+        { label: 'Character intro', sub: '9:16 · 20 s · 4 shots · greeting, what they do, wave', hint: 'Template', d: I.reel, run: newDraft('Untitled reel', 'Reel · Character intro', 'reel') },
+        { label: 'Carousel post', sub: 'Uses the next of 18 carousel styles for this brand', hint: 'Post', d: I.carousel, run: newDraft('Untitled carousel', 'Carousel', 'carousel') },
+        { label: 'From a research idea', sub: '2 ideas ready from launches and hooks', hint: 'Research', d: I.flask, run: goTo('content', { tab: 'ideas' }) }
+      ];
+    } else {
+      list = [
+        { label: 'Review waiting posts', sub: review.length + ' waiting', hint: 'Go to', d: I.review, run: goTo('review') },
+        { label: 'Create a post', sub: 'Template, carousel or research idea', hint: 'Action', d: I.plus, run: () => this.setState({ dialog: 'create', query: '' }) },
+        { label: s.nightly ? 'Turn off nightly drafting' : 'Turn on nightly drafting', sub: 'Runs at 20:00', hint: 'Action', d: I.moon, run: () => { this.setState({ dialog: null }); toggleNightly(); } },
+        { label: 'Calendar', sub: 'Posting slots this week', hint: 'Go to', d: I.calendar, run: goTo('calendar') },
+        { label: 'Automations', sub: retired.length + ' need a fix', hint: 'Go to', d: I.automations, run: goTo('automations') },
+        { label: 'Theme: dark', sub: '', hint: 'Theme', d: I.moon, run: () => this.setState({ theme: 'dark', dialog: null }) },
+        { label: 'Theme: light', sub: '', hint: 'Theme', d: I.sun, run: () => this.setState({ theme: 'light', dialog: null }) },
+        { label: 'Theme: match system', sub: '', hint: 'Theme', d: I.auto, run: () => this.setState({ theme: 'auto', dialog: null }) }
+      ].concat(s.items.filter((i) => i.title.indexOf('[') !== 0).map((i) => ({ label: i.title, sub: brandOf(i.brand).name + ' · ' + statusMeta[i.status][0], hint: 'Post', d: statusMeta[i.status][1], run: i.status === 'review' ? goTo('review', { brand: 'all', sel: 0 }) : goTo('content') })))
+       .concat(B.map((b) => ({ label: b.name, sub: 'Show only this brand', hint: 'Brand', d: I.channels, run: () => this.setState({ brand: b.id, dialog: null }) })));
+    }
+    const filt = list.filter((r) => !q || (r.label + ' ' + r.sub + ' ' + r.hint).toLowerCase().indexOf(q) !== -1).slice(0, 8);
+    const results = filt.map((r, i) => Object.assign({}, r, { style: 'display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 10px; border-radius: 10px; border: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; ' + (i === 0 ? 'background: var(--panel2);' : 'background: transparent;') }));
+
+    const themeNext = { dark: 'light', light: 'auto', auto: 'dark' }, themeName = { dark: 'Dark', light: 'Light', auto: 'Auto' };
+    const connBtn = (c) => 'min-height: 34px; padding: 0 14px; border-radius: 9px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; ' + (c ? 'border: 1px solid var(--line2); background: var(--card); color: var(--good-text);' : 'border: none; background: var(--accent); color: var(--on-accent);');
+    const show = {};
+    ['home', 'content', 'review', 'calendar', 'analytics', 'automations', 'library', 'channels', 'settings'].forEach((x) => { show[x] = !s.loading && s.screen === x; });
+    const go = {};
+    ['home', 'content', 'review', 'calendar', 'analytics', 'automations', 'library', 'channels', 'settings'].forEach((x) => { go[x] = goTo(x); });
+
+    return {
+      theme: s.theme, themeLabel: 'Theme: ' + themeName[s.theme] + ' · switch to ' + themeName[themeNext[s.theme]], themeIcon: s.theme === 'dark' ? I.moon : (s.theme === 'light' ? I.sun : I.auto),
+      cycleTheme: () => this.setState({ theme: themeNext[this.state.theme] }),
+      sideStyle: 'flex: 0 0 ' + (ex ? '244px' : '72px') + '; max-width: ' + (ex ? '244px' : '72px') + '; box-sizing: border-box; padding: 14px ' + (ex ? '12px' : '10px') + '; display: flex; flex-direction: column; gap: 14px; background: var(--side);',
+      expanded: ex, toggleSide: () => this.setState({ collapsed: !this.state.collapsed }), sideToggleLabel: ex ? 'Collapse sidebar' : 'Expand sidebar',
+      brandName: curB ? curB.name : 'All brands', brandMeta: curB ? curB.accounts.map((a) => a.platform).join(' + ') : '4 brands · 7 accounts',
+      brandInitial: curB ? curB.name.charAt(0) : 'All',
+      brandAvatarStyle: 'width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; font-size: ' + (curB ? '12px' : '10px') + '; font-weight: 700; ' + (curB ? 'color: #FFFFFF; background: ' + curB.color + ';' : 'color: var(--text); background: var(--panel2);'),
+      brandBtnClass: 'hov press tip tip-r' + (ex ? ' tip-off' : ''),
+      brandMenu: s.brandMenu, brandMenuAria: s.brandMenu ? 'true' : 'false',
+      toggleBrandMenu: () => this.setState({ brandMenu: !this.state.brandMenu, notif: false }),
+      brandOptions: [{ id: 'all', name: 'All brands', meta: '7', color: 'var(--muted)' }].concat(B.map((b) => ({ id: b.id, name: b.name, meta: String(b.accounts.length), color: b.color }))).map((b) => ({
+        name: b.name, meta: b.meta + ' acc.', dotStyle: dot(b.color), on: s.brand === b.id, aria: s.brand === b.id ? 'true' : 'false',
+        style: 'display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 10px; border-radius: 8px; border: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; ' + (s.brand === b.id ? 'background: var(--panel2); font-weight: 600;' : 'background: transparent;'),
+        pick: () => { this.setState({ brand: b.id, brandMenu: false, sel: 0, loading: true }); clearTimeout(this.t2); this.t2 = setTimeout(() => this.setState({ loading: false }), 320); }
+      })),
+      createClass: 'pri tip tip-r' + (ex ? ' tip-off' : ''),
+      createStyle: 'display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 ' + (ex ? '12px' : '0') + '; border-radius: 10px; border: none; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px #4B4FD140;',
+      openCreate: () => this.setState({ dialog: 'create', query: '', brandMenu: false, notif: false }),
+      openSearch: () => this.setState({ dialog: 'search', query: '', brandMenu: false, notif: false }),
+      navWork: navWork, navSetup: navSetup, navSettings: navSettings,
+      showNightlyMini: ex,
+      pageTitle: meta[0], pageDesc: meta[1], pageIcon: meta[2],
+      notifOpen: s.notif, toggleNotif: () => this.setState({ notif: !this.state.notif, brandMenu: false }), notifAria: s.notif ? 'true' : 'false',
+      notifs: notifs, hasNotif: notifs.length > 0, noNotif: notifs.length === 0, notifCount: notifs.length, notifLabel: 'Notifications, ' + notifs.length + ' need attention',
+      help: s.help, toggleHelp: () => this.setState({ help: !this.state.help, notif: false }),
+      guide: [
+        { icon: I.plus, title: '1 · Create', body: 'Start from a template, a carousel style or a research idea. Nightly drafting can do this for you.' },
+        { icon: I.review, title: '2 · Approve', body: 'Every post waits for you. Choose where it goes, then approve. Nothing publishes on its own.' },
+        { icon: I.calendar, title: '3 · Schedule', body: 'Approved posts take the next open 12:00 or 18:00 slot. Upload is private until then.' },
+        { icon: I.analytics, title: '4 · Learn', body: 'Analytics and research show what works, so the next batch is better.' }
+      ],
+      loading: s.loading, show: show, go: go,
+      headline: review.length ? (review.length === 1 ? '1 post is ready for you' : review.length + ' posts are ready for you') : 'Everything is on track',
+      hasReview: review.length > 0, noReview: review.length === 0, reviewCount: review.length,
+      k: k, pipe: pipe, showChart: s.chartView === 'chart', showTable: s.chartView === 'table',
+      setChart: () => this.setState({ chartView: 'chart' }), setTable: () => this.setState({ chartView: 'table' }),
+      chartBtn: { chart: segBtn(s.chartView === 'chart'), table: segBtn(s.chartView === 'table') },
+      chartAria: { chart: s.chartView === 'chart' ? 'true' : 'false', table: s.chartView === 'table' ? 'true' : 'false' },
+      setup: setup, queue: queue, activity: activity, hooks: hooks, launches: launches,
+      tabs: tabs, rows: rows, noRows: rows.length === 0, cq: s.cq, onCq: (e) => this.setState({ cq: e.target.value }),
+      cur: cur, curBrand: brandOf(cur.brand).name, curDotStyle: dot(brandOf(cur.brand).color), curDests: curDests,
+      position: (review.length ? sel + 1 : 0) + ' of ' + review.length,
+      progressStyle: 'display: block; height: 4px; border-radius: 99px; background: var(--accent); transition: width .3s ease; width: ' + (review.length ? Math.round((sel + 1) / review.length * 100) : 0) + '%;',
+      slotLine: 'Goes out ' + slotName(s.nextSlot) + ' IST, the next open slot',
+      approve: () => { if (review.length) approveItem(cur); }, reject: reject,
+      skip: () => this.setState({ sel: (sel + 1) % Math.max(review.length, 1) }),
+      prev: () => this.setState({ sel: (sel + Math.max(review.length, 1) - 1) % Math.max(review.length, 1) }),
+      approveLabel: nOn ? 'Approve & schedule' + (nOn > 1 ? ' · ' + nOn + ' accounts' : '') : 'Pick where it posts',
+      approveStyle: 'display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 11px; border: none; font: inherit; font-weight: 600; cursor: pointer; ' + (nOn ? 'background: var(--accent); color: var(--on-accent); box-shadow: 0 6px 18px #4B4FD140;' : 'background: var(--panel2); color: var(--muted);'),
+      legend: B.filter((b) => s.brand === 'all' || b.id === s.brand).map((b) => ({ name: b.name, dotStyle: dot(b.color) })),
+      days: days.map((d, i) => ({ name: d, sub: i === 0 ? 'Today' : (i === 1 ? 'Tomorrow' : ''), style: 'padding: 4px 6px 8px; ' + (i === 0 ? 'color: var(--muted);' : ''),
+        fill: i === 0 ? 'Passed' : dayFill[i] + ' of ' + perSlot * 2 + ' filled',
+        meter: 'display: block; height: 4px; border-radius: 99px; background: var(--accent); width: ' + (i === 0 ? 0 : Math.round(dayFill[i] / Math.max(perSlot * 2, 1) * 100)) + '%;' })),
+      calCells: calCells,
+      autoRows: autoRows, health: health, nightly: nightly, toggleNightly: toggleNightly,
+      fixAll: fixAll, hasRetired: retired.length > 0, noRetired: retired.length === 0, insights: insights, strip: strip,
+      reviewBtnLabel: 'Review ' + review.length + (review.length === 1 ? ' post' : ' posts'),
+      channelsLine: (s.brand === 'all' ? '4 brands · ' : '') + visAcc.length + ' connected accounts. Instagram uses unified login so music works.',
+      brandGroups: B.filter((b) => s.brand === 'all' || b.id === s.brand).map((b) => ({ name: b.name, dotStyle: dot(b.color, 10), accounts: b.accounts.map((a) => ({ handle: a.handle, platform: a.platform, d: I[a.platform], note: a.note })) })),
+      connectYt: () => { if (!this.state.yt) { this.setState({ yt: true }); this.log('check', 'YouTube Analytics connected', '4 channels · first sync in progress'); this.flash('YouTube Analytics connected.'); } },
+      connectIg: () => { if (!this.state.ig) { this.setState({ ig: true }); this.log('check', 'Instagram Insights connected', '3 accounts · first sync in progress'); this.flash('Instagram Insights connected.'); } },
+      ytLabel: s.yt ? '✓ Connected' : 'Connect', igLabel: s.ig ? '✓ Connected' : 'Connect',
+      ytBtnStyle: connBtn(s.yt), igBtnStyle: connBtn(s.ig), ytBtnClass: s.yt ? 'hov' : 'pri', igBtnClass: s.ig ? 'hov' : 'pri',
+      dialog: !!s.dialog, dialogLabel: s.dialog === 'create' ? 'Create a post' : 'Search', dialogIcon: s.dialog === 'create' ? I.plus : I.search,
+      placeholder: s.dialog === 'create' ? 'What do you want to make? Type to filter' : 'Search posts, brands, or run a command',
+      query: s.query, onQuery: (e) => this.setState({ query: e.target.value }), results: results, noResults: results.length === 0,
+      closeDialog: () => this.setState({ dialog: null, query: '' }),
+      hasToast: !!s.toast, toastMsg: s.toast ? s.toast.msg : '', toastUndo: !!(s.toast && s.toast.undo),
+      undo: () => { if (this.state.toast && this.state.toast.undo) this.state.toast.undo(); }
+    };
+  }
+}
+</script>
+</body>
+</html>

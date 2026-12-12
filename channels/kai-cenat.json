@@ -1,0 +1,7 @@
+{
+  "name": "Kai Cenat",
+  "channel_id": "UCvCfpQXRXdJdL07pzTIA6Cw",
+  "url": "https://www.youtube.com/channel/UCvCfpQXRXdJdL07pzTIA6Cw",
+  "title_filter": "gta|grand theft|big smoke",
+  "settings": {"llm_provider": "ollama", "llm_model": "qwen3:8b", "caption_style": "viral_word"}
+}

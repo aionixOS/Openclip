@@ -3,8 +3,9 @@ ffbin.py — Locate the ffmpeg / ffprobe / yt-dlp executables in a cross-platfor
 
 Search order for ffmpeg / ffprobe:
     1. ``backend/bin/ffmpeg/`` — where the in-app installer puts them
-    2. ``PATH`` (macOS / Linux / any PATH install)
-    3. the winget install location on Windows (any FFmpeg version)
+    2. Homebrew's keg-only ``ffmpeg-full`` on macOS (has libass + drawtext, which captions and hooks need)
+    3. ``PATH`` (macOS / Linux / any PATH install)
+    4. the winget install location on Windows (any FFmpeg version)
 
 yt-dlp is looked up next to the running Python first (the project's
 virtualenv, where ``pip install yt-dlp`` puts it), then on ``PATH``.
@@ -20,6 +21,8 @@ _EXE = ".exe" if os.name == "nt" else ""
 #: Folder the in-app installer downloads FFmpeg into (gitignored via backend/bin/).
 LOCAL_FFMPEG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "ffmpeg")
 
+HOMEBREW_FFMPEG_FULL_DIR = "/opt/homebrew/opt/ffmpeg-full/bin"
+
 _WINGET_GLOB = os.path.expandvars(
     r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\ffmpeg-*\bin"
 )
@@ -29,6 +32,10 @@ def _find(name: str) -> str | None:
     local = os.path.join(LOCAL_FFMPEG_DIR, name + _EXE)
     if os.path.isfile(local):
         return local
+    # Homebrew's keg-only ffmpeg-full has libass + drawtext (captions, hooks); plain ffmpeg may not.
+    full = os.path.join(HOMEBREW_FFMPEG_FULL_DIR, name)
+    if os.path.isfile(full):
+        return full
     found = shutil.which(name)
     if found:
         return found

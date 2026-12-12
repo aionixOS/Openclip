@@ -51,7 +51,8 @@ async def process_clip(
   suggestion: dict[str, Any],
   output_dir: str,
   project_id: str,
-  forced_layout_mode: Optional[str] = None
+  forced_layout_mode: Optional[str] = None,
+  layout: str = "facecam",
 ) -> dict[str, Any]:
   """
   Full pipeline for one clip:
@@ -85,9 +86,16 @@ async def process_clip(
     frames = await asyncio.to_thread(_extract_sample_frames, raw_clip)
     face_data = await asyncio.to_thread(_detect_faces_all_frames, frames, width, height)
 
-    success, face_count = await _reframe_dynamic_zoom(raw_clip, output_clip, width, height, face_data, duration)
-    if not success:
-      await _reframe_static_fallback(raw_clip, output_clip, width, height, face_data)
+    layout_mode = "dynamic_zoom"
+    facecam = await asyncio.to_thread(_find_facecam, frames) if layout == "facecam" else None
+    if layout == "blur_fit" and await _reframe_blur_fit(raw_clip, output_clip):
+      layout_mode, face_count = "blur_fit", len(face_data) and 1
+    elif facecam and await _reframe_facecam_stacked(raw_clip, output_clip, width, height, facecam):
+      layout_mode, face_count = "facecam_stacked", 1
+    else:
+      success, face_count = await _reframe_dynamic_zoom(raw_clip, output_clip, width, height, face_data, duration)
+      if not success:
+        await _reframe_static_fallback(raw_clip, output_clip, width, height, face_data)
   finally:
     if os.path.exists(raw_clip):
       os.remove(raw_clip)
@@ -101,7 +109,7 @@ async def process_clip(
     "reason": suggestion.get('reason', ''),
     "viral_score": suggestion.get('viral_score', 0),
     "face_count": face_count,
-    "layout_mode": "dynamic_zoom",
+    "layout_mode": layout_mode,
     "needs_user_confirm": False,
     "reframed": True
   }
@@ -191,6 +199,109 @@ def _detect_faces_all_frames(
 
     all_faces.append(valid_faces)
   return all_faces
+
+
+def _find_facecam(frames: list[Image.Image]) -> Optional[dict]:
+  """
+  Locate a streamer facecam overlay: a small face sitting in the same spot in most frames.
+  The short-range face model misses faces this small on a full 1080p frame, so detect on
+  overlapping quarter-size tiles, where the face is big enough. Returns the face's median
+  centre and height in source pixels, or None (IRL footage: faces move around).
+  """
+  import numpy as np # type: ignore
+
+  sampled = frames[::3]
+  hits = []  # (frame_idx, cx, cy, face_h)
+  for i, frame in enumerate(sampled):
+    rgb = np.array(frame.convert('RGB'))
+    H, W = rgb.shape[:2]
+    th, tw = H // 4, W // 4
+    for y in range(0, H - th + 1, th // 2):
+      for x in range(0, W - tw + 1, tw // 2):
+        tile = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb[y:y+th, x:x+tw]))
+        for det in face_detector.detect(tile).detections:
+          bb = det.bounding_box
+          if bb.height < 0.2 * H:  # facecam faces are small; big faces are the main shot
+            hits.append((i, x + bb.origin_x + bb.width / 2, y + bb.origin_y + bb.height / 2, bb.height))
+  if not sampled or not hits:
+    return None
+
+  # ponytail: one median position per clip; a facecam that moves mid-clip gets the median spot
+  radius = 0.04 * frames[0].width
+  best = max(hits, key=lambda h: len({o[0] for o in hits if math.hypot(o[1] - h[1], o[2] - h[2]) < radius}))
+  near = [o for o in hits if math.hypot(o[1] - best[1], o[2] - best[2]) < radius]
+  if len({o[0] for o in near}) < 0.6 * len(sampled):
+    return None
+  med = lambda vals: sorted(vals)[len(vals) // 2]
+  return {"cx": med([o[1] for o in near]), "cy": med([o[2] for o in near]), "h": med([o[3] for o in near])}
+
+
+def facecam_graph(vid_width: int, vid_height: int, cam: dict) -> str:
+  """Filter chain (input label supplied by the caller): facecam 4:3 panel on top, gameplay centre below, 1080x1920."""
+  cam_h = min(2.6 * cam["h"], vid_height)
+  cam_w = min(cam_h * 4 / 3, vid_width)
+  cam_x = max(0.0, min(cam["cx"] - cam_w / 2, vid_width - cam_w))
+  cam_y = max(0.0, min(cam["cy"] - 0.55 * cam_h, vid_height - cam_h))
+  top_h = 810  # 1080 * 3/4
+  bot_h = 1920 - top_h
+  game_w = min(vid_height * 1080 / bot_h, vid_width)
+  game_x = (vid_width - game_w) / 2
+  return (
+    f"split[fa][fb];"
+    f"[fa]crop={int(cam_w)}:{int(cam_h)}:{int(cam_x)}:{int(cam_y)},scale=1080:{top_h}[ftop];"
+    f"[fb]crop={int(game_w)}:{vid_height}:{int(game_x)}:0,scale=1080:{bot_h}[fbot];"
+    f"[ftop][fbot]vstack,setsar=1"
+  )
+
+
+def blur_fit_graph() -> str:
+  """Whole frame centred on a blurred, darkened fill of itself, 1080x1920."""
+  return ("split[ba][bb];"
+          "[ba]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2,eq=brightness=-0.12[bbg];"
+          "[bb]scale=1080:-2[bfg];"
+          "[bbg][bfg]overlay=0:(H-h)/2,setsar=1")
+
+
+async def _reframe_facecam_stacked(
+  input_path: str,
+  output_path: str,
+  vid_width: int,
+  vid_height: int,
+  cam: dict
+) -> bool:
+  """
+  Stream layout for 9:16: facecam region on top (4:3, 2.6x face height, face just below
+  centre: wider/taller boxes spill into chat docked under the cam), gameplay centre below.
+  """
+  filter_cx = "[0:v]" + facecam_graph(vid_width, vid_height, cam)
+  cmd = [ffbin.ffmpeg(), "-i", input_path, "-filter_complex", filter_cx, "-c:a", "copy", output_path, "-y"]
+  try:
+    result = await asyncio.to_thread(_run, cmd, 900)
+  except RuntimeError as exc:
+    logger.error(f"FFmpeg facecam stacked reframe failed: {exc}")
+    return False
+  if result.returncode != 0:
+    logger.error(f"FFmpeg facecam stacked reframe failed: {result.stderr.decode()}")
+    return False
+  return True
+
+
+async def _reframe_blur_fit(input_path: str, output_path: str) -> bool:
+  """
+  Whole frame, nothing cropped: the 16:9 picture centred on a blurred, darkened fill of itself.
+  For moment/cinematic clips, where cropping to the middle third throws away the composition.
+  """
+  filter_cx = "[0:v]" + blur_fit_graph()
+  cmd = [ffbin.ffmpeg(), "-i", input_path, "-filter_complex", filter_cx, "-c:a", "copy", output_path, "-y"]
+  try:
+    result = await asyncio.to_thread(_run, cmd, 900)
+  except RuntimeError as exc:
+    logger.error(f"FFmpeg blur-fit reframe failed: {exc}")
+    return False
+  if result.returncode != 0:
+    logger.error(f"FFmpeg blur-fit reframe failed: {result.stderr.decode()[-400:]}")
+    return False
+  return True
 
 
 def _ease_in_out(t: float) -> float:
