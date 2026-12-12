@@ -29,17 +29,8 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_ytdlp_exe() -> str:
-    """Resolve yt-dlp from local virtualenv first, then PATH."""
-    backend_dir = os.path.dirname(__file__)
-    candidates = [
-        os.path.join(backend_dir, ".venv", "Scripts", "yt-dlp.exe"),
-        os.path.join(backend_dir, "..", ".venv", "Scripts", "yt-dlp.exe"),
-    ]
-    for candidate in candidates:
-        resolved = os.path.abspath(candidate)
-        if os.path.isfile(resolved):
-            return resolved
-    return "yt-dlp"
+    """Resolve yt-dlp from the running virtualenv first, then PATH."""
+    return ffbin.ytdlp()
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +257,7 @@ def _get_duration(file_path: str) -> float:
         "-show_format",
         file_path,
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
         raise RuntimeError(f"ffprobe failed for {file_path}: {result.stderr}")
 

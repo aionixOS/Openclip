@@ -203,6 +203,11 @@ POLICY: dict[tuple[str, str], frozenset] = {
     ("GET", "/api/projects"): UI_MCP,
     ("GET", "/api/projects/{project_id}"): UI_MCP_CS,
     ("DELETE", "/api/projects/{project_id}"): UI,
+    ("POST", "/api/projects/{project_id}/retry"): UI,
+    # system requirements check + one-click installer
+    ("GET", "/api/health"): UI,
+    ("GET", "/api/system/install"): UI,
+    ("POST", "/api/system/install"): UI,
     ("GET", "/api/caption-styles"): UI_MCP,
     ("GET", "/api/settings"): UI,
     ("POST", "/api/settings"): UI,

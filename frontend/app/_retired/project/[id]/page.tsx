@@ -1,13 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Download, ExternalLink, FileQuestion, Play, Scissors, TriangleAlert, Zap } from "lucide-react";
-import { getProject, getApiBaseUrl, createProject } from "@/lib/api";
-import { useProjectProgress } from "@/lib/websocket";
+import { getProject, getApiBaseUrl, retryProject } from "@/lib/api";
 import { Project, Clip } from "@/lib/types";
-import { Badge, EmptyState, Skeleton, ErrorBanner, btnPrimary, btnGhost, card } from "@/components/library/ui";
 
 function formatDuration(s: number) {
     const m = Math.floor(s / 60);
@@ -21,170 +18,339 @@ function getYouTubeId(url: string) {
 }
 
 const STAGE_LABEL: Record<string, string> = {
-    downloading: "Downloading the source video…",
+    downloading: "Downloading video…",
     transcribing: "Extracting captions…",
-    analyzing: "Finding the best moments…",
-    processing: "Cutting petals…",
+    analyzing: "AI analyzing…",
+    processing: "Cutting clips…",
     done: "Complete",
     error: "Failed",
 };
 
 export default function ProjectPage() {
-    const id = useParams().id as string;
-    const router = useRouter();
+    const params = useParams();
+    const id = params.id as string;
+
     const [project, setProject] = useState<(Project & { clips: Clip[] }) | null>(null);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
+    const [wsProgress, setWsProgress] = useState<{ stage: string; percent: number; message: string } | null>(null);
+    const [logs, setLogs] = useState<string[]>([]);
     const [retrying, setRetrying] = useState(false);
 
-    const load = useCallback(() => getProject(id).then((data) => { setProject(data); setError(null); }, (err) => setError(err instanceof Error ? err.message : "Not found")), [id]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        getProject(id)
+            .then(data => {
+                setProject(data);
+                if (data.clips?.length > 0) setSelectedClip(data.clips[0]);
+            })
+            .catch(err => setError(err instanceof Error ? err.message : "Not found"))
+            .finally(() => setLoading(false));
+    }, [id]);
 
-    const isProcessing = !!project && !["done", "error"].includes(project.status);
-    const progress = useProjectProgress(isProcessing ? id : null);
-    // When the pipeline finishes, fetch the result in place (no page reload, the scroll position stays).
-    useEffect(() => { if (progress.stage === "done" || progress.stage === "error") load(); }, [progress.stage, load]);
-
-    const tryAgain = async () => {
-        if (!project) return;
+    const handleRetry = async () => {
+        if (!project || retrying) return;
         setRetrying(true);
-        try { const { project_id } = await createProject(project.youtube_url); router.push(`/project/${project_id}`); }
-        catch (e) { setError(`Couldn't start again: ${(e as Error).message}`); setRetrying(false); }
+        try {
+            await retryProject(id);
+            setWsProgress(null);
+            setLogs([]);
+            setProject({ ...project, status: "pending", error_message: null });
+        } catch {
+            setProject({ ...project, error_message: "Could not restart the project. Is the backend running?" });
+        } finally {
+            setRetrying(false);
+        }
     };
 
-    if (!project) {
+    useEffect(() => {
+        if (!project || ["done", "error"].includes(project.status)) return;
+        const baseUrl = getApiBaseUrl();
+        const wsBase = baseUrl.replace(/^https/, "wss").replace(/^http/, "ws");
+        const ws = new WebSocket(`${wsBase}/ws/progress/${id}`);
+        ws.onmessage = e => {
+            try {
+                const d = JSON.parse(e.data);
+                setWsProgress({ stage: d.stage, percent: d.percent, message: d.message });
+                setLogs(prev => [...prev.slice(-49), `[${new Date().toLocaleTimeString()}] ${d.message}`]);
+                if (d.stage === "done") { ws.close(); window.location.reload(); }
+                if (d.stage === "error") {
+                    ws.close();
+                    setProject(p => p && { ...p, status: "error", error_message: d.message });
+                }
+            } catch { /* ignore */ }
+        };
+        return () => ws.close();
+    }, [project, id]);
+
+    const ytId = project ? getYouTubeId(project.youtube_url) : null;
+    const isProcessing = project && !["done", "error"].includes(project.status);
+    const pct = wsProgress?.percent ?? 0;
+    const clampedPct = Math.min(100, Math.max(0, pct));
+
+    if (loading) {
         return (
-            <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-                {error ? (
-                    <EmptyState icon={FileQuestion} title="Project not found" action={<Link href="/projects" className={btnGhost}><ArrowLeft className="h-4 w-4" /> All projects</Link>}>{error}</EmptyState>
-                ) : (
-                    <div role="status" aria-label="Loading project" className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-                        <Skeleton className="aspect-video rounded-3xl" />
-                        <Skeleton className="h-96" />
-                    </div>
-                )}
+            <div className="flex h-[calc(100vh-65px)] items-center justify-center">
+                <div className="flex flex-col items-center gap-3">
+                    <div className="h-8 w-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                    <p className="text-slate-400 text-sm">Loading project…</p>
+                </div>
             </div>
         );
     }
 
-    const ytId = getYouTubeId(project.youtube_url);
-    const clips = project.clips ?? [];
-    const selectedClip = clips.find((c) => c.id === selectedId) ?? clips[0] ?? null;
-    const pct = Math.min(100, Math.max(0, progress.percent));
-    const stageLabel = STAGE_LABEL[progress.stage] ?? STAGE_LABEL[project.status] ?? "Processing…";
+    if (error || !project) {
+        return (
+            <div className="flex h-[calc(100vh-65px)] items-center justify-center flex-col gap-4">
+                <p className="text-red-400 font-semibold">{error || "Project not found"}</p>
+                <Link href="/" className="text-sm text-primary hover:underline">← Back to Dashboard</Link>
+            </div>
+        );
+    }
 
     return (
-        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-            <Link href="/projects" className="mb-4 inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white"><ArrowLeft className="h-4 w-4" /> Projects</Link>
-            <div className="mb-6 flex flex-wrap items-center gap-3">
-                <h1 className="min-w-0 text-2xl font-bold text-white">{project.title || "Untitled project"}</h1>
-                <Badge tone={project.status === "done" ? "success" : project.status === "error" ? "danger" : "info"} className="capitalize">{project.status === "error" ? "Failed" : project.status}</Badge>
-            </div>
-            {error && <ErrorBanner message={error} />}
-
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-                <section className="flex min-w-0 flex-col gap-6">
-                    <div className="relative aspect-video overflow-hidden rounded-3xl bg-black ring-1 ring-inset ring-white/[0.08]">
-                        {selectedClip ? (
-                            <video src={`${getApiBaseUrl()}${selectedClip.file_path}`} controls className="h-full w-full object-contain" key={selectedClip.id} />
-                        ) : ytId ? (
-                            <iframe src={`https://www.youtube.com/embed/${ytId}`} title="Source video" className="h-full w-full"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
-                        ) : (
-                            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-600">
-                                <Play className="h-12 w-12" />
-                                <p className="text-sm">No video available</p>
-                            </div>
+        <div className="flex h-[calc(100vh-65px)] overflow-hidden">
+            {/* Left: Video + Meta */}
+            <section className="flex-[2] flex flex-col gap-6 overflow-y-auto custom-scrollbar p-8">
+                {/* Header */}
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2 mb-1.5">
+                            <svg className="h-4 w-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+                            <span className="text-xs font-medium text-slate-500 uppercase tracking-widest">
+                                Project / {id.slice(0, 8).toUpperCase()}
+                            </span>
+                        </div>
+                        <h1 className="text-2xl font-bold text-white">{project.title || "Untitled Project"}</h1>
+                    </div>
+                    <div className="flex gap-3 flex-shrink-0">
+                        <Link href="/" className="px-4 py-2 rounded-xl glass glass-hover text-sm font-semibold flex items-center gap-2 text-slate-300">
+                            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+                            Dashboard
+                        </Link>
+                        {project.clips?.length > 0 && (
+                            <button className="px-5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-sm font-bold flex items-center gap-2 glow-primary transition-all">
+                                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
+                                Export All
+                            </button>
                         )}
                     </div>
+                </div>
 
-                    {isProcessing && (
-                        <div className={`${card} space-y-4 p-6`}>
-                            <div className="flex items-center justify-between">
-                                <p className="text-sm font-semibold text-slate-100">{stageLabel}</p>
-                                <p className="font-bold tabular-nums text-violet-300">{Math.round(pct)}%</p>
-                            </div>
-                            <div className="h-2 w-full overflow-hidden rounded-full bg-white/5" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={stageLabel}>
-                                <div className="h-full rounded-full bg-gradient-to-r from-primary to-violet-500 transition-[width] duration-500" style={{ width: `${pct}%` }} />
-                            </div>
-                            <div className="custom-scrollbar max-h-32 space-y-1 overflow-y-auto rounded-xl bg-black/40 p-4 font-mono text-xs ring-1 ring-inset ring-white/5" aria-live="polite">
-                                {progress.logs.length === 0
-                                    ? <span className="italic text-slate-600">{progress.connected ? "Waiting for the first update…" : "Connecting…"}</span>
-                                    : progress.logs.map((log, i) => <p key={i} className="text-slate-400">{log}</p>)}
-                            </div>
+                {/* Video Player */}
+                <div className="relative aspect-video rounded-3xl overflow-hidden glass border border-white/5 shadow-2xl bg-black">
+                    {selectedClip ? (
+                        <video
+                            src={`${getApiBaseUrl()}${selectedClip.file_path}`}
+                            controls
+                            className="w-full h-full object-contain"
+                            key={selectedClip.id}
+                        />
+                    ) : ytId ? (
+                        <iframe
+                            src={`https://www.youtube.com/embed/${ytId}`}
+                            className="w-full h-full"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                        />
+                    ) : (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
+                            {isProcessing ? (
+                                <>
+                                    <div className="h-10 w-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                                    <p className="text-slate-400 text-sm">{STAGE_LABEL[wsProgress?.stage || project.status] || "Processing…"}</p>
+                                </>
+                            ) : (
+                                <div className="flex flex-col items-center gap-2 text-slate-600">
+                                    <svg className="h-12 w-12" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                                    <p className="text-sm">No video available</p>
+                                </div>
+                            )}
                         </div>
                     )}
+                </div>
 
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                        {[
-                            { label: "Status", val: project.status === "error" ? "Failed" : project.status.charAt(0).toUpperCase() + project.status.slice(1) },
-                            { label: "Petals", val: `${clips.length} cut` },
-                            { label: "Source video", val: ytId ? `YouTube: ${ytId}` : "Unknown" },
-                            { label: "Created", val: new Date(project.created_at).toLocaleDateString() },
-                        ].map(({ label, val }) => (
-                            <div key={label} className={`${card} p-4`}>
-                                <p className="mb-1 text-xs text-slate-500">{label}</p>
-                                <p className="truncate text-sm font-bold text-white">{val}</p>
+                {/* Failed run, or clips skipped: say why and offer to resume */}
+                {!isProcessing && (project.status === "error" || project.error_message) && (
+                    <div className={`glass-card rounded-2xl p-6 border ${project.status === "error" ? "border-red-500/20" : "border-amber-500/20"}`}>
+                        <div className="flex items-start gap-4">
+                            <div className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl ${project.status === "error" ? "bg-red-500/10 text-red-400" : "bg-amber-500/10 text-amber-400"}`}>
+                                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
                             </div>
-                        ))}
+                            <div className="min-w-0 flex-1">
+                                <p className="font-bold text-white">
+                                    {project.status === "error" ? "This project didn’t finish" : "Some clips were skipped"}
+                                </p>
+                                <p className="mt-1 text-sm text-slate-400 break-words">
+                                    {project.error_message || "Something went wrong while processing this video."}
+                                </p>
+                                <p className="mt-2 text-xs text-slate-500">Retry continues from the last finished step, so nothing already done is repeated.</p>
+                                <button
+                                    type="button"
+                                    onClick={handleRetry}
+                                    disabled={retrying}
+                                    className="mt-4 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-white glow-primary hover:bg-primary/90 transition-all disabled:opacity-60"
+                                >
+                                    {retrying ? "Restarting…" : "Retry"}
+                                </button>
+                            </div>
+                        </div>
                     </div>
+                )}
 
-                    <a href={project.youtube_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-violet-300 hover:text-white">
-                        <ExternalLink className="h-4 w-4" /> Open the source video on YouTube
-                    </a>
-                </section>
-
-                <aside className={`${card} flex flex-col lg:sticky lg:top-24 lg:max-h-[calc(100vh-8rem)]`} aria-label="Petals">
-                    <div className="flex items-center justify-between border-b border-white/[0.06] p-5">
-                        <h2 className="flex items-center gap-2 font-bold text-white"><Scissors className="h-4 w-4 text-violet-300" /> Petals</h2>
-                        {clips.length > 0 && <Badge tone="accent">{clips.length}</Badge>}
+                {/* Live Progress (when processing) */}
+                {isProcessing && (
+                    <div className="glass-card rounded-2xl p-6 space-y-4">
+                        <div className="flex justify-between items-center">
+                            <div className="flex items-center gap-2">
+                                <span className="relative flex h-2 w-2">
+                                    <span className="animate-ping absolute h-full w-full rounded-full bg-primary opacity-75" />
+                                    <span className="relative rounded-full h-2 w-2 bg-primary" />
+                                </span>
+                                <p className="text-slate-100 font-semibold text-sm">
+                                    {STAGE_LABEL[wsProgress?.stage || project.status] || "Processing…"}
+                                </p>
+                            </div>
+                            <p className="text-primary font-bold">{Math.round(clampedPct)}%</p>
+                        </div>
+                        <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden">
+                            <div
+                                className="h-full rounded-full transition-all duration-500"
+                                style={{ width: `${clampedPct}%`, background: "linear-gradient(to right, #2e1ded, #8b5cf6)" }}
+                            />
+                        </div>
+                        <div className="bg-[#0a0a0a] rounded-xl p-4 font-mono text-xs space-y-1 max-h-32 overflow-y-auto custom-scrollbar border border-white/5">
+                            {logs.length === 0 ? (
+                                <span className="text-slate-600 italic">Connecting…</span>
+                            ) : (
+                                logs.map((log, i) => (
+                                    <p key={i} className="text-slate-400">
+                                        <span className="text-accent-purple/60">[LOG]</span> {log}
+                                    </p>
+                                ))
+                            )}
+                        </div>
                     </div>
+                )}
 
-                    <div className="custom-scrollbar flex-1 space-y-3 overflow-y-auto p-4">
-                        {clips.length === 0 && project.status === "error" ? (
-                            <EmptyState icon={TriangleAlert} tone="danger" title="Cutting failed"
-                                action={<button onClick={tryAgain} disabled={retrying} className={btnPrimary}>{retrying ? "Starting…" : "Try again"}</button>}>
-                                No petals were cut from this video. Trying again starts a new project from the same link.
-                            </EmptyState>
-                        ) : clips.length === 0 && project.status === "done" ? (
-                            <EmptyState icon={Scissors} title="No petals cut">No moment in this video made the cut.</EmptyState>
-                        ) : clips.length === 0 ? (
-                            <div role="status" className="space-y-3"><Skeleton className="h-24" /><Skeleton className="h-24" /><p className="text-center text-xs text-slate-500">{stageLabel}</p></div>
-                        ) : (
-                            clips.map((clip, i) => {
-                                const isSelected = selectedClip?.id === clip.id;
-                                return (
-                                    <div key={clip.id} className={`flex gap-3 rounded-2xl p-3 ring-1 ring-inset transition-colors ${isSelected ? "bg-primary/10 ring-primary/50" : "bg-white/[0.02] ring-white/[0.06] hover:ring-white/20"}`}>
-                                        <button onClick={() => setSelectedId(clip.id)} aria-pressed={isSelected} className="flex min-w-0 flex-1 gap-3 text-left">
-                                            <span className="relative flex aspect-[9/16] w-14 flex-shrink-0 items-center justify-center rounded-lg bg-slate-900">
-                                                <Play className={`h-5 w-5 ${isSelected ? "text-violet-300" : "text-white/60"}`} />
-                                                <span className="absolute left-1 top-1 rounded bg-primary px-1 text-[9px] font-bold text-white">{formatDuration(clip.duration)}</span>
-                                            </span>
-                                            <span className="min-w-0">
-                                                <span className="line-clamp-2 text-xs font-bold leading-snug text-white">{clip.title || `Petal ${i + 1}`}</span>
-                                                {clip.viral_score !== undefined && (
-                                                    <span className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-400">
-                                                        Score <span className="h-1 w-12 rounded-full bg-white/10"><span className="block h-full rounded-full bg-violet-400" style={{ width: `${clip.viral_score * 10}%` }} /></span>
-                                                        <span className="font-bold text-violet-300">{clip.viral_score}/10</span>
-                                                    </span>
-                                                )}
-                                            </span>
-                                        </button>
-                                        <a href={`${getApiBaseUrl()}${clip.file_path}`} download aria-label={`Download ${clip.title || `petal ${i + 1}`}`}
-                                            className="self-start rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"><Download className="h-4 w-4" /></a>
+                {/* Video Metadata */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    {[
+                        { label: "Status", val: project.status.charAt(0).toUpperCase() + project.status.slice(1) },
+                        { label: "Clips", val: `${project.clips?.length || 0} generated` },
+                        { label: "Source", val: ytId ? `YouTube: ${ytId}` : "Unknown" },
+                        { label: "Created", val: new Date(project.created_at).toLocaleDateString() },
+                    ].map(({ label, val }) => (
+                        <div key={label} className="glass rounded-2xl p-4">
+                            <p className="text-xs text-slate-500 mb-1">{label}</p>
+                            <p className="text-sm font-bold text-white truncate">{val}</p>
+                        </div>
+                    ))}
+                </div>
+
+                <a href={project.youtube_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-primary hover:underline">
+                    <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 00-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 00.502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 002.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 002.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+                    View original YouTube video
+                </a>
+            </section>
+
+            {/* Right: Clips Sidebar */}
+            <aside className="w-80 flex-shrink-0 border-l border-white/5 flex flex-col">
+                <div className="p-5 border-b border-white/5 glass-dark flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                        <svg className="h-5 w-5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3l14 9-14 9V3z"/></svg>
+                        <h3 className="font-bold text-white">Generated Clips</h3>
+                    </div>
+                    {project.clips?.length > 0 && (
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-primary/20 text-primary border border-primary/30">
+                            {project.clips.length} TOTAL
+                        </span>
+                    )}
+                </div>
+
+                <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-4">
+                    {project.clips?.length === 0 && (project.status === "done" || project.status === "error") ? (
+                        <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-600">
+                            <svg className="h-10 w-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 10l4.553-2.069A1 1 0 0121 8.87v6.26a1 1 0 01-1.447.894L15 14M3 8a2 2 0 012-2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
+                            <p className="text-sm">No clips generated</p>
+                        </div>
+                    ) : project.clips?.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-600">
+                            <div className="h-6 w-6 rounded-full border-2 border-primary/40 border-t-primary animate-spin" />
+                            <p className="text-sm">Processing clips…</p>
+                        </div>
+                    ) : (
+                        project.clips.map((clip, i) => {
+                            const isSelected = selectedClip?.id === clip.id;
+                            const viralPct = clip.viral_score ? (clip.viral_score / 10) * 100 : 0;
+                            return (
+                                <div
+                                    key={clip.id}
+                                    onClick={() => setSelectedClip(clip)}
+                                    className={`glass rounded-2xl p-4 flex gap-4 group cursor-pointer transition-all ${
+                                        isSelected ? "border border-primary/50 bg-primary/5" : "border border-transparent hover:border-primary/30"
+                                    }`}
+                                >
+                                    <div className="relative w-20 aspect-[9/16] rounded-xl overflow-hidden flex-shrink-0 bg-slate-900">
+                                        <div className="absolute inset-0 flex items-center justify-center bg-black/40 group-hover:bg-black/20 transition-opacity">
+                                            <svg className={`h-6 w-6 ${isSelected ? "text-primary" : "text-white/60"}`} fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                                        </div>
+                                        <span className="absolute top-1.5 left-1.5 rounded px-1 py-0.5 text-[9px] font-bold bg-primary text-white">
+                                            {formatDuration(clip.duration)}
+                                        </span>
                                     </div>
-                                );
-                            })
-                        )}
-                    </div>
-
-                    {project.status === "done" && (
-                        <div className="border-t border-white/[0.06] p-4">
-                            <Link href="/create" className={`${btnPrimary} w-full`}><Zap className="h-4 w-4" /> Cut more petals</Link>
-                        </div>
+                                    <div className="flex-1 flex flex-col justify-between min-w-0">
+                                        <div>
+                                            <div className="flex justify-between items-start gap-1">
+                                                <h4 className="text-xs font-bold text-white line-clamp-2 leading-snug">
+                                                    {clip.title || `Clip ${i + 1}`}
+                                                </h4>
+                                            </div>
+                                            {clip.viral_score !== undefined && (
+                                                <div className="mt-2 flex items-center gap-1.5">
+                                                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Viral:</span>
+                                                    <div className="flex-1 h-1 bg-white/10 rounded-full">
+                                                        <div className="h-full rounded-full bg-gradient-to-r from-primary to-accent-purple" style={{ width: `${viralPct}%` }} />
+                                                    </div>
+                                                    <span className="text-[9px] font-bold text-primary">{clip.viral_score}/10</span>
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="flex gap-1.5 mt-3">
+                                            <button
+                                                onClick={e => { e.stopPropagation(); setSelectedClip(clip); }}
+                                                className="flex-1 py-1.5 rounded-lg bg-primary/10 hover:bg-primary text-[9px] font-bold transition-colors text-primary hover:text-white"
+                                            >
+                                                PREVIEW
+                                            </button>
+                                            <a
+                                                href={`${getApiBaseUrl()}${clip.file_path}`}
+                                                download
+                                                onClick={e => e.stopPropagation()}
+                                                className="flex-1 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[9px] font-bold transition-colors border border-white/10 text-center"
+                                            >
+                                                DOWNLOAD
+                                            </a>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })
                     )}
-                </aside>
-            </div>
+                </div>
+
+                {project.status === "done" && (
+                    <div className="p-5 border-t border-white/5">
+                        <Link
+                            href="/create"
+                            className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-sm font-bold glow-primary transition-all"
+                        >
+                            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                            Generate More Clips
+                        </Link>
+                    </div>
+                )}
+            </aside>
         </div>
     );
 }
