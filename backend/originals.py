@@ -27,6 +27,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore
 from fastapi.responses import FileResponse  # type: ignore
@@ -45,6 +46,7 @@ CATEGORY = "27"  # Education: the essays. The manifest carries no category; per-
 PRIVACY = ("private", "unlisted", "public")
 EDITABLE = ("awaiting_approval", "approved", "failed_retryable", "failed_terminal")
 REJECTABLE = ("awaiting_approval", "approved")  # before the upload starts
+SET_ASIDE = REJECTABLE  # set aside = put on hold by a person: not terminal, restorable, and not a rejection in any count
 DUE = ("approved", "failed_retryable", "uploading")  # 'uploading' when picked up = a run that crashed mid-way
 MAX_THUMB_BYTES = 2 * 1024 * 1024  # YouTube's thumbnail limit
 THUMB_TYPES = {b"\x89PNG\r\n\x1a\n": ".png", b"\xff\xd8\xff": ".jpg"}  # magic bytes -> extension
@@ -551,8 +553,42 @@ async def api_replace_thumb(pub_id: str, request: Request):
     return view(await _pub(pub_id))
 
 
+class ApproveIn(BaseModel):
+    slot: bool = False  # take the destination's next free posting slot when no publish time was chosen (the approve button sends true)
+
+
+async def next_free_slot(dest_id: str) -> str:
+    """The destination's next free daily slot as UTC 'YYYY-MM-DDTHH:MM:SSZ'. Held: petals' scheduled_at (destination-local) and
+    originals approved and not yet published. ponytail: two approvals at the same instant could pick one slot; the UI approves one at a time."""
+    d = (await library._rows("SELECT slots, timezone FROM destinations WHERE id = ?", (dest_id,)))[0]
+    tz = ZoneInfo(d["timezone"])
+    taken = {r["scheduled_at"] for r in await library._rows("SELECT scheduled_at FROM publications WHERE destination_id = ? AND scheduled_at IS NOT NULL", (dest_id,))}
+    for r in await library._rows(f"SELECT publish_at FROM original_publications WHERE destination_id = ? AND publish_at IS NOT NULL AND status IN {_IN(DUE)}", (dest_id,)):
+        taken.add(datetime.strptime(r["publish_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(tz).strftime("%Y-%m-%d %H:%M"))
+    slot = library.next_slot(d["slots"], taken, library.local_now(d["timezone"]))
+    return datetime.strptime(slot, "%Y-%m-%d %H:%M").replace(tzinfo=tz).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@router.get("/api/originals/next-slot/{dest_id}")
+async def api_next_slot(dest_id: str):
+    """What an approve with slot=true would give this destination right now (the approval screen shows it before the click)."""
+    if not await library._rows("SELECT 1 FROM destinations WHERE id = ?", (dest_id,)):
+        raise HTTPException(404, "Destination not found")
+    return {"publish_at": await next_free_slot(dest_id)}
+
+
+@router.get("/api/calendar/petals")
+async def api_calendar_petals(since: str, until: str):
+    """Petals holding a slot from `since` up to (not including) `until`, both local dates 'YYYY-MM-DD'. The calendar adds these to the
+    originals queue: they take the same slots. scheduled_at stays as stored (the destination's own wall-clock). ponytail: no per-page limit, a week holds a handful."""
+    if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in (since, until)):
+        raise HTTPException(400, "since and until must be 'YYYY-MM-DD'")
+    return await library._rows("""SELECT pb.destination_id, pb.status, pb.scheduled_at, c.title FROM publications pb JOIN clips c ON c.id = pb.clip_id
+                                  WHERE pb.status IN ('scheduled', 'published') AND pb.scheduled_at >= ? AND pb.scheduled_at < ? ORDER BY pb.scheduled_at""", (since, until))
+
+
 @router.post("/api/originals/{pub_id}/approve")
-async def api_approve(pub_id: str, request: Request):
+async def api_approve(pub_id: str, request: Request, body: Optional[ApproveIn] = None):
     p = await _pub(pub_id)
     if p["status"] != "awaiting_approval":
         raise HTTPException(409, f"Only a publication awaiting approval can be approved (this one is {p['status']})")
@@ -561,9 +597,11 @@ async def api_approve(pub_id: str, request: Request):
         raise HTTPException(400, "Can't approve: " + "; ".join(problems))
     if problems := rights_problems(rights) + destination_problems(_dest_of(p), rights, p["destination_id"]) + await petal_problems(rights, p["platform"]):
         raise HTTPException(422, "Can't approve: " + "; ".join(problems))
-    await library._exec("""UPDATE original_publications SET status = 'approved', approved_by = ?, approved_at = ?, approval_hash = ?,
+    if body and body.slot and not p["publish_at"]:  # the slot is part of what the person approves: it is in the hash and shown on screen
+        p = {**p, "publish_at": await next_free_slot(p["destination_id"])}
+    await library._exec("""UPDATE original_publications SET status = 'approved', approved_by = ?, approved_at = ?, approval_hash = ?, publish_at = ?,
                            error = NULL, updated_at = ? WHERE id = ? AND status = 'awaiting_approval'""",
-                        (request.scope.get("oc_principal") or "ui", utc_now(), approval_hash(p), library.now(), pub_id))
+                        (request.scope.get("oc_principal") or "ui", utc_now(), approval_hash(p), p["publish_at"], library.now(), pub_id))
     wake()
     return view(await _pub(pub_id))
 
@@ -589,6 +627,52 @@ async def api_reject(pub_id: str, body: RejectIn, request: Request):
     if (p := await _pub(pub_id))["status"] != "rejected":
         raise refused(p["status"])
     return view(p)
+
+
+class UnapproveIn(BaseModel):
+    publish_at: Optional[str] = None  # the time to put back (null clears it): what it was before an approve took a slot
+
+
+@router.post("/api/originals/{pub_id}/unapprove")
+async def api_unapprove(pub_id: str, body: Optional[UnapproveIn] = None):
+    """Takes an approval back before the upload starts: back to awaiting approval, hash cleared. Without a body the time is kept."""
+    refused = lambda st: HTTPException(409, f"Only an approved publication that has not started uploading can be un-approved (this one is {st})")
+    if (p := await _pub(pub_id))["status"] != "approved":
+        raise refused(p["status"])
+    at = to_utc(body.publish_at) if body else p["publish_at"]
+    await library._exec(f"UPDATE original_publications SET {_REOPEN}, publish_at = ?, error = NULL, updated_at = ? WHERE id = ? AND status = 'approved'",
+                        (at, library.now(), pub_id))
+    if (p := await _pub(pub_id))["status"] != "awaiting_approval":
+        raise refused(p["status"])
+    return view(p)
+
+
+@router.post("/api/originals/{pub_id}/set-aside")
+async def api_set_aside(pub_id: str, body: Optional[RejectIn] = None):
+    """Puts a delivery on hold (send back to drafts, or skip one account). Unlike reject it can be restored, and the approval hash
+    is cleared, so the uploader can never claim the row while it is set aside."""
+    refused = lambda st: HTTPException(409, f"Only a publication awaiting approval or approved (not yet uploading) can be set aside (this one is {st})")
+    reason = ((body.reason if body else None) or "").strip()
+    if len(reason) > 1000:
+        raise HTTPException(400, "reason: up to 1000 characters")
+    if (p := await _pub(pub_id))["status"] not in SET_ASIDE:
+        raise refused(p["status"])
+    await library._exec(
+        f"""UPDATE original_publications SET status = 'set_aside', approved_by = NULL, approved_at = NULL, approval_hash = NULL, upload_state = '',
+            next_attempt_at = NULL, error = ?, updated_at = ? WHERE id = ? AND status IN {_IN(SET_ASIDE)}""",
+        (reason or None, library.now(), pub_id))
+    if (p := await _pub(pub_id))["status"] != "set_aside":
+        raise refused(p["status"])
+    return view(p)
+
+
+@router.post("/api/originals/{pub_id}/restore")
+async def api_restore(pub_id: str):
+    """A set-aside delivery goes back to awaiting approval (it needs a fresh approval like any other)."""
+    if (p := await _pub(pub_id))["status"] != "set_aside":
+        raise HTTPException(409, f"Only a set-aside publication can be restored (this one is {p['status']})")
+    await library._exec(f"UPDATE original_publications SET {_REOPEN}, error = NULL, updated_at = ? WHERE id = ? AND status = 'set_aside'", (library.now(), pub_id))
+    return view(await _pub(pub_id))
 
 
 class DestinationOriginalsIn(BaseModel):

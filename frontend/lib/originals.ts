@@ -2,7 +2,7 @@ import { getApiBaseUrl } from "./api";
 import { Destination, req } from "./library";
 
 // Creative Studio deliveries ("originals"): see backend/originals.py and docs/contracts/CREATIVE-STUDIO-CONTRACT.md.
-export type OriginalStatus = "awaiting_approval" | "approved" | "uploading" | "published" | "failed_retryable" | "failed_terminal" | "rejected";
+export type OriginalStatus = "awaiting_approval" | "approved" | "uploading" | "published" | "failed_retryable" | "failed_terminal" | "rejected" | "set_aside";
 export type Privacy = "private" | "unlisted" | "public";
 
 export interface RightsAsset {
@@ -65,6 +65,7 @@ export interface OriginalPublication {
     youtube_description: string;
     instagram_caption: string | null;
     problems: string[];
+    created_at: string;
     updated_at: string;
 }
 
@@ -74,6 +75,16 @@ export const listOriginals = () => req<OriginalPublication[]>(`/api/originals`);
 export const editOriginal = (id: string, body: CopyInput) =>
     req<OriginalPublication>(`/api/originals/${id}`, { method: "PUT", body: JSON.stringify(body) });
 export const approveOriginal = (id: string) => req<OriginalPublication>(`/api/originals/${id}/approve`, { method: "POST" });
+// the review screen's actions: approve into the next slot, take an approval back, put a delivery on hold and bring it back
+export const approveInSlot = (id: string) => req<OriginalPublication>(`/api/originals/${id}/approve`, { method: "POST", body: JSON.stringify({ slot: true }) });
+export const unapproveOriginal = (id: string, publish_at: string | null) =>
+    req<OriginalPublication>(`/api/originals/${id}/unapprove`, { method: "POST", body: JSON.stringify({ publish_at }) });
+export const setAsideOriginal = (id: string, reason = "") =>
+    req<OriginalPublication>(`/api/originals/${id}/set-aside`, { method: "POST", body: JSON.stringify({ reason }) });
+export const restoreOriginal = (id: string) => req<OriginalPublication>(`/api/originals/${id}/restore`, { method: "POST" });
+/** Petals holding a slot in [since, until) (local dates YYYY-MM-DD); scheduled_at is the destination's own wall-clock. */
+export const listPetalSlots = (since: string, until: string) => req<{ destination_id: string; status: string; scheduled_at: string; title: string }[]>(`/api/calendar/petals?since=${since}&until=${until}`);
+export const nextSlot = (destId: string) => req<{ publish_at: string }>(`/api/originals/next-slot/${destId}`);
 export const rejectOriginal = (id: string, reason: string) =>
     req<OriginalPublication>(`/api/originals/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
 export const originalVideoUrl = (id: string, i = 0) => `${getApiBaseUrl()}/api/originals/${id}/video${i ? `?i=${i}` : ""}`;

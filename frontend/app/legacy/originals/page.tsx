@@ -14,6 +14,7 @@ const STATUS: Record<OriginalStatus, { label: string; tone: Tone }> = {
     failed_retryable: { label: "Failed, retrying", tone: "danger" },
     failed_terminal: { label: "Failed: needs you", tone: "danger" },
     rejected: { label: "Rejected", tone: "neutral" },
+    set_aside: { label: "Set aside", tone: "neutral" },
 };
 const EDITABLE: OriginalStatus[] = ["awaiting_approval", "approved", "failed_retryable", "failed_terminal"];
 const REJECTABLE: OriginalStatus[] = ["awaiting_approval", "approved"]; // before the upload starts
@@ -26,7 +27,7 @@ const EMPTY: Record<Tab, { icon: typeof Sprout; title: string; text: string }> =
     published: { icon: Flower2, title: "Nothing in bloom yet", text: "Flowers show here once they're uploaded." },
     rejected: { icon: Scissors, title: "Nothing pruned", text: "Flowers you reject show here. They're never uploaded." },
 };
-const tabOf = (s: OriginalStatus): Tab => (s === "published" || s === "rejected" ? s : "pending");
+const tabOf = (s: OriginalStatus): Tab => (s === "published" || s === "rejected" ? s : s === "set_aside" ? "rejected" : "pending");
 const btnReject = "inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 transition disabled:opacity-40";
 
 // publish_at is UTC ("...Z"); the input shows local time
