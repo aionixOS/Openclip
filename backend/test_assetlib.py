@@ -30,6 +30,7 @@ assert len(ui) >= len(assetlib.UISFX_STYLES) * len(assetlib.UISFX_CUES), len(ui)
 pw = [a for a in items if "pairs_with" in a]  # optional transition pairings: known names, sounds only, every transition covered
 assert all(a["kind"] == "sfx" and a["pairs_with"] and set(a["pairs_with"]) <= set(assetlib.TRANSITIONS) for a in pw), pw[:1]
 assert {x for a in pw for x in a["pairs_with"]} == set(assetlib.TRANSITIONS)
+assert not [s for s in range(100) if "pairs_with" in (assetlib.pick("transition", ("sfx",), {"subtle"}, 1, set(), f"s{s}") or {})]  # reserved
 
 # --- pick: situation, tone and intensity cap respected; recent assets skipped; same seed, same pick
 a = assetlib.pick("fail", ("sfx",), {"meme"}, 2, set(), "s1")

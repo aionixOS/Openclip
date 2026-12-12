@@ -146,14 +146,15 @@ RULES += [
 ]
 # Freesound CC0 camera shutters (fetch_assets.FREESOUND): one rule per sound page
 RULES += [(slug, r".", "sfx", ["transition"], "shutter", "none", 1, "subtle", "an exposure flash or light leak: the shutter lands on the first bright frame",
-           f"{NO_WORD}; when nothing flashes", 0.65) for slug in ("freesound-520684", "freesound-376205", "freesound-87149", "freesound-539140")]
+           f"{NO_WORD}; when nothing flashes", 0.65) for slug in ("freesound-520684", "freesound-376205", "freesound-539140")]
 
 # Optional `pairs_with` on an entry: the visual transitions a sound is cut for (catalogue id regex -> transitions).
-# pick() ignores it; it tells an editor which sound goes with which effect.
-TRANSITIONS = ("flash", "flicker", "glitch", "stutter", "wipe", "slide", "exposure_flash", "light_leak", "card_turn", "page_turn")
+# One job per sound: pick() never hands a paired sound to a generic beat; an editor that chose the transition takes it.
+TRANSITIONS = ("flash", "flicker", "glitch", "stutter", "wipe", "slide", "exposure_flash", "light_leak", "card_turn", "page_turn", "typewriter")
 PAIRS_WITH = {
     r"^orig-data-blips": ["flash", "flicker"], r"^orig-glitch-boom": ["glitch", "stutter"], r"^orig-(whip|swipe)$": ["wipe", "slide"],
     r"^freesound-": ["exposure_flash", "light_leak"], r"^54-casino-sound-ef-": ["card_turn"], r"^10-book-page-flips-": ["page_turn", "card_turn"],
+    r"^keyboard-soundpack-human-vel-": ["typewriter"],
 }
 
 # uisfx: CC0 UI sounds (~/.creative-studio/sfx-lib/uisfx, proof/uisfx.html), one pack per style in _downloads/uisfx-<style>/.
@@ -325,10 +326,10 @@ def find(category: str, kind: Optional[str] = None, tones: Optional[set] = None,
 def pick(category: str, kinds: tuple, tones: set, intensity: int, recent: set, seed: str, moment: Optional[str] = None) -> Optional[dict]:
     """
     The best-fitting asset for one beat: right situation, kind and tone, intensity as close to the ask as possible
-    without going over it, not used recently on this channel. Ties break on a hash of seed, so the same clip always
+    without going over it, not used recently on this channel, and not reserved for one transition (pairs_with). Ties break on a hash of seed, so the same clip always
     gets the same asset (re-renders are stable) while different clips spread across the library.
     """
-    cands = [a for k in kinds for a in find(category, k, tones, intensity, moment) if a["id"] not in recent]
+    cands = [a for k in kinds for a in find(category, k, tones, intensity, moment) if a["id"] not in recent and "pairs_with" not in a]
     if not cands:
         return None
     return min(cands, key=lambda a: (intensity - a["intensity"], kinds.index(a["kind"]),

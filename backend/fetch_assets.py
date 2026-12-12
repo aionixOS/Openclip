@@ -37,10 +37,10 @@ PACKS = [
 
 # Single Freesound sounds (camera shutters) whose own licence element says Creative Commons 0. Originals need a login,
 # so we save the page's public HQ preview (mp3) of the same recording. slug -> page path under freesound.org/people/
-# Tried and dropped: 271010 and 125318 (a wind or cocking noise before the click).
+# Tried and dropped: 271010 and 125318 (a wind or cocking noise before the click), 87149 (the upload ends mid-sound).
 FREESOUND = {
     "freesound-520684": "Tonik1105/sounds/520684", "freesound-376205": "jdaniel1999/sounds/376205",
-    "freesound-87149": "benjohansen/sounds/87149", "freesound-539140": "ristooooo1/sounds/539140",
+    "freesound-539140": "ristooooo1/sounds/539140",
 }
 
 

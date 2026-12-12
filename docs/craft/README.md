@@ -35,7 +35,7 @@ Nothing here is copied from the files it points to. If a line and its source dis
 
 ### Transitions and SFX
 
-- **guidance:** one sound per visual event, one job per sound. The sound runs about as long as the effect (0.4–0.65 s), with its tail trimmed to end with it. Pairings, from the library's `pairs_with`: flash or flicker → digital blips, leading the flash slightly; glitch or stutter → glitch+boom, from the first glitched frame; wipe or slide → whoosh, peaking as the wipe completes; exposure flash or light leak → camera shutter, on the first bright frame; card or page turn → paper flip. Bass hits can sit near the voice, tonal chimes and buzzers about 9 dB under it. A riser fills a dead stretch and resolves on the payoff; leave a short silence before an impact. Never put a sound on a spoken word, and keep the CTA dry. Evidence: the owner's reference reels, studied 2026-12-12 (not yet saved in the garden).
+- **guidance:** one sound per visual event, one job per sound. The sound runs about as long as the effect (0.4–0.65 s), with its tail trimmed to end with it. Pairings, from the library's `pairs_with`: flash or flicker → digital blips, leading the flash slightly; glitch or stutter → glitch+boom, from the first glitched frame; wipe or slide → whoosh, peaking as the wipe completes; exposure flash or light leak → camera shutter, on the first bright frame; card or page turn → paper flip; typewriter text → a typing burst. Bass hits can sit near the voice, tonal chimes and buzzers about 9 dB under it. A riser fills a dead stretch and resolves on the payoff; leave a short silence before an impact. Never put a sound on a spoken word, and keep the CTA dry. Evidence: the owner's reference reels (not yet saved in the garden).
 
 ## Retention editing
 
