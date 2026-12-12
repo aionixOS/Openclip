@@ -1,0 +1,71 @@
+/* Design tokens (Studio v6 / Design system v5). Dark is the default; [data-theme] on <html> switches it.
+   The light block appears twice (explicit "light" and OS-driven "auto"): scripts/check-tokens.mjs fails if they drift. */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg:#0F0F0E; --side:#0F0F0E; --panel:#171716; --card:#1C1C1B; --panel2:#242422; --line:#2B2B29; --line2:#3A3A37;
+  --text:#EDEDEB; --muted:#A3A29C; --accent:#8C90F0; --on-accent:#111110; --accent-soft:#8C90F01F; --accent-text:#B3B6F7; --bar:#4A4A46;
+  --b1:#338ced; --b2:#e76624; --b3:#00a888; --b4:#d28e05; --good:#0aac23; --warn:#fbb315; --crit:#eb6263; --thumb:#262624;
+  --scrim:#0A0A09B8; --shadow:0 24px 64px #00000080; --shadow-sm:0 1px 2px #00000066; --hi:#FFFFFF0A;
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg:#F5F5F2; --side:#F5F5F2; --panel:#FBFBF9; --card:#FFFFFF; --panel2:#F0F0EC; --line:#E6E6E1; --line2:#D3D3CC;
+  --text:#1C1C1A; --muted:#64635C; --accent:#4B4FD1; --on-accent:#FFFFFF; --accent-soft:#4B4FD112; --accent-text:#3E42C0; --bar:#B5B4AC;
+  --b1:#257de0; --b2:#f47230; --b3:#00b894; --b4:#f2a600; --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --thumb:#ECECE8;
+  --scrim:#1C1C1A47; --shadow:0 20px 50px #1C1C1A24; --shadow-sm:0 1px 2px #1C1C1A14; --hi:#FFFFFFCC;
+}
+@media (prefers-color-scheme: light) {
+  [data-theme="auto"] {
+    color-scheme: light;
+    --bg:#F5F5F2; --side:#F5F5F2; --panel:#FBFBF9; --card:#FFFFFF; --panel2:#F0F0EC; --line:#E6E6E1; --line2:#D3D3CC;
+    --text:#1C1C1A; --muted:#64635C; --accent:#4B4FD1; --on-accent:#FFFFFF; --accent-soft:#4B4FD112; --accent-text:#3E42C0; --bar:#B5B4AC;
+    --b1:#257de0; --b2:#f47230; --b3:#00b894; --b4:#f2a600; --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --thumb:#ECECE8;
+    --scrim:#1C1C1A47; --shadow:0 20px 50px #1C1C1A24; --shadow-sm:0 1px 2px #1C1C1A14; --hi:#FFFFFFCC;
+  }
+}
+
+/* Motion utilities (design-system motion table). All movement is removed under prefers-reduced-motion; colour changes stay. */
+.m-page { animation: m-in .32s cubic-bezier(.2,.8,.2,1) both; }
+.m-stg > * { animation: m-in .42s cubic-bezier(.2,.8,.2,1) both; }
+.m-stg > :nth-child(2){animation-delay:.08s}.m-stg > :nth-child(3){animation-delay:.16s}.m-stg > :nth-child(4){animation-delay:.24s}
+.m-stg > :nth-child(5){animation-delay:.32s}.m-stg > :nth-child(6){animation-delay:.4s}.m-stg > :nth-child(7){animation-delay:.46s}
+.m-stg > :nth-child(8){animation-delay:.52s}.m-stg > :nth-child(9){animation-delay:.58s}.m-stg > :nth-child(n+10){animation-delay:.64s}
+.m-gy { transform-origin: bottom; animation: m-gy .75s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i, 0) * 60ms); }
+.m-gx { transform-origin: left; animation: m-gx .75s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i, 0) * 60ms); }
+.m-ring { animation: m-ring 1s cubic-bezier(.2,.8,.2,1) both; }
+.m-pop { animation: m-pop .2s cubic-bezier(.2,.9,.3,1.15) both; }
+.m-fade { animation: m-fade .2s ease both; }
+.m-drawer { animation: m-drawer .28s cubic-bezier(.2,.8,.2,1) both; }
+.m-toast { animation: m-toast .28s cubic-bezier(.2,.9,.3,1.15) both; }
+.m-sk { background: linear-gradient(90deg, var(--panel2) 25%, var(--line) 40%, var(--panel2) 60%); background-size: 300% 100%; animation: m-sk 1.1s ease-in-out infinite; }
+.m-side { transition: width .28s cubic-bezier(.2,.8,.2,1); }
+.m-press { transition: transform .1s ease, filter .15s ease, background-color .15s ease; }
+.m-press:active:not(:disabled) { transform: scale(.97); }
+@keyframes m-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes m-gy { from { transform: scaleY(0); } }
+@keyframes m-gx { from { transform: scaleX(0); } }
+@keyframes m-ring { from { stroke-dashoffset: var(--c); } }
+@keyframes m-pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+@keyframes m-fade { from { opacity: 0; } }
+@keyframes m-drawer { from { transform: translateX(24px); opacity: 0; } }
+@keyframes m-toast { from { opacity: 0; transform: translateY(12px); } }
+@keyframes m-sk { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .m-page, .m-stg > *, .m-gy, .m-gx, .m-ring, .m-pop, .m-fade, .m-drawer, .m-toast, .m-sk { animation: none !important; }
+  .m-press, .m-side, .ds-tip > [role="tooltip"] { transition: none !important; }
+  .m-press:active:not(:disabled) { transform: none; }
+}
+
+/* Tooltip: shows on hover and on keyboard focus anywhere inside the wrapper. */
+.ds-tip { position: relative; display: inline-flex; }
+.ds-tip > [role="tooltip"] {
+  position: absolute; z-index: 60; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .15s ease, transform .15s ease;
+  background: var(--text); color: var(--panel); font-size: 12px; font-weight: 500; line-height: 1.3; padding: 6px 9px; border-radius: 8px;
+  bottom: calc(100% + 8px); left: 50%; transform: translate(-50%, 4px);
+}
+.ds-tip[data-side="right"] > [role="tooltip"] { bottom: auto; top: 50%; left: calc(100% + 10px); transform: translate(-4px, -50%); }
+.ds-tip:hover > [role="tooltip"], .ds-tip:focus-within > [role="tooltip"] { opacity: 1; transform: translate(-50%, 0); }
+.ds-tip[data-side="right"]:hover > [role="tooltip"], .ds-tip[data-side="right"]:focus-within > [role="tooltip"] { transform: translate(0, -50%); }
+
+dialog.ds-dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
+

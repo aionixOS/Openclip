@@ -1,135 +1,120 @@
 "use client";
-
-import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Film, Loader2, Moon, Send, Sparkles, Tv, Users } from "lucide-react";
-import { Dashboard, getDashboard, fmtDate, STATUS_META } from "@/lib/library";
-import { readiness } from "@/lib/readiness";
-import { PageHeader, ErrorBanner, card, Badge, EmptyState, Skeleton, btnPrimary } from "@/components/library/ui";
-import type { Tone } from "@/components/library/ui";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { BrandDot, Icon } from "@/components/ds/icons";
+import { Button, Card, focusRing } from "@/components/ds/primitives";
+import { BarChart, KpiTile, Meter, ProgressRing, SegmentedBar } from "@/components/ds/data";
+import { Skeleton } from "@/components/ds/feedback";
+import { PlatformIcons, Thumb, approvable, usePostActions } from "@/components/posts/parts";
+import { useShellData } from "@/components/shell/data";
+import { accountHealth, approvalRate, countByStage, publishedByBrand, toPosts, weekSlots, type Health } from "@/lib/home";
+import { getPublisherStatus, listDestinations, type Destination, type PublisherStatus } from "@/lib/library";
+import { inScope } from "@/lib/brands";
+import { cn } from "@/lib/utils";
 
-const READINESS: Record<string, { label: string; tone: Tone }> = {
-    low: { label: "Needs petals", tone: "danger" },
-    ok: { label: "Enough for today", tone: "warning" },
-    full: { label: "Well stocked", tone: "success" },
-};
+const link = cn("text-body font-medium text-accent-text underline-offset-[3px] hover:underline", focusRing);
+const BAR_TO_TAB: Record<string, string> = { Drafts: "drafts", "Needs approval": "approval", Scheduled: "scheduled", Uploaded: "published", Published: "published" };
 
-function Stat({ label, value, icon: Icon, accent, href }: { label: string; value: number | string; icon: React.ElementType; accent: string; href?: string }) {
-    const body = (
-        <div className={`${card} group flex h-full flex-col justify-between gap-4 p-5 transition hover:bg-white/[0.05]`}>
-            <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</span>
-                <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${accent}`}><Icon className="h-4 w-4" /></span>
-            </div>
-            <span className="text-3xl font-bold tabular-nums text-white">{value}</span>
-        </div>
-    );
-    return href ? <Link href={href} className="block h-full rounded-2xl">{body}</Link> : body;
-}
+export default function Home() {
+  const { originals, error, reload, scoped, scope } = useShellData();
+  const router = useRouter();
+  const actions = usePostActions();
+  const [dests, setDests] = useState<Destination[] | null>(null);
+  const [pub, setPub] = useState<PublisherStatus | null>(null);
+  const [destErr, setDestErr] = useState(false);
+  useEffect(() => {
+    listDestinations().then(setDests).catch(() => setDestErr(true));
+    getPublisherStatus().then(setPub).catch(() => {});
+  }, []);
 
-export default function DashboardPage() {
-    const [d, setD] = useState<Dashboard | null>(null);
-    const [error, setError] = useState("");
+  const posts = useMemo(() => toPosts(scoped), [scoped]);
+  const waiting = posts.filter((p) => p.stage === "approval");
+  const scopedDests = useMemo(() => (dests ?? []).filter((d) => inScope(scope, d.id)), [dests, scope]);
+  const rate = useMemo(() => approvalRate(scoped), [scoped]);
+  const slots = useMemo(() => weekSlots(scoped, scopedDests), [scoped, scopedDests]);
+  const health: Health | null = dests ? accountHealth(scopedDests, pub) : null;
+  const stages = countByStage(posts);
+  const by = publishedByBrand(posts);
 
-    const load = useCallback(async () => {
-        try {
-            setD(await getDashboard());
-            setError("");
-        } catch (e) {
-            setError(`Couldn't load the dashboard: ${(e as Error).message}. Is the backend running?`);
-        }
-    }, []);
+  if (originals === null && !error) return <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-44 w-full" />)}</div>;
+  if (originals === null) return (
+    <Card className="flex flex-col items-center gap-3 p-8 text-center"><Icon name="warning" size={22} className="text-warn" /><h2 className="text-cardt">Can&rsquo;t load your posts</h2><p className="text-body text-muted">{error}</p><Button onClick={() => void reload()}>Try again</Button></Card>
+  );
 
-    useEffect(() => {
-        load();
-        const t = setInterval(() => document.visibilityState === "visible" && load(), 15000); // no polling in a background tab
-        return () => clearInterval(t);
-    }, [load]);
+  const openSlots = Math.max(slots.capacity - slots.filled, 0);
+  const next: { icon: "approval" | "warning" | "calendar"; text: string; href: string; cta: string }[] = [
+    ...(waiting.length ? [{ icon: "approval" as const, text: `${waiting.length} ${waiting.length === 1 ? "post is" : "posts are"} waiting for your approval.`, href: "/approval", cta: "Review" }] : []),
+    ...(health && health.fix ? [{ icon: "warning" as const, text: `${health.fix} ${health.fix === 1 ? "account needs" : "accounts need"} connecting: ${health.fixNames.join(", ")}.`, href: "/legacy/channels?tab=upload", cta: "Fix" }] : []),
+    ...(waiting.length && openSlots ? [{ icon: "calendar" as const, text: `${openSlots} open ${openSlots === 1 ? "slot" : "slots"} this week; approving what's waiting would fill ${Math.min(openSlots, waiting.reduce((n, p) => n + approvable(p).length, 0))}.`, href: "/calendar", cta: "See slots" }] : []),
+  ].slice(0, 3);
 
-    const p = d?.production;
+  return (
+    <div className="m-stg grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      {error && <p role="alert" className="rounded-btn border border-line2 bg-card p-3 text-body text-muted md:col-span-2 lg:col-span-4">Can&rsquo;t reach the server, so these numbers may be out of date.</p>}
 
-    return (
-        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-            <PageHeader title="Dashboard" subtitle="What's ready to publish, and what tonight's production is doing." />
-            {error && <ErrorBanner message={error} onRetry={load} />}
+      <Card emphasis={waiting.length ? "hero" : undefined} className="flex flex-col gap-3 p-5 md:col-span-2 lg:row-span-2">
+        <div className="flex items-center gap-2.5 text-meta text-muted"><span className="flex h-[30px] w-[30px] items-center justify-center rounded-[9px] bg-accent-soft text-accent-text"><Icon name="approval" size={15} /></span>Ready for your approval</div>
+        <div className="text-hero font-semibold leading-none tracking-[-0.02em]">{waiting.length === 0 ? "All caught up" : <>{waiting.length} <span className="text-body font-normal text-muted">{waiting.length === 1 ? "post" : "posts"}</span></>}</div>
+        {waiting.length === 0
+          ? <p className="text-body text-muted">New posts show up here when Creative Studio delivers them.</p>
+          : <ul className="flex list-none flex-col gap-2 p-0">
+              {waiting.slice(0, 3).map((p) => (
+                <li key={p.id} className="flex items-center gap-3 rounded-btn border border-line bg-panel p-2.5">
+                  <Thumb row={p.rows[0]} className="h-14 w-10" />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-body font-medium">{p.title}</span><span className="flex items-center gap-2 text-meta text-muted">{p.brand && <BrandDot brand={p.brand} className="text-meta" />}<PlatformIcons rows={p.rows} /></span></span>
+                  <Link href={`/approval?post=${p.id}`} className={cn("hidden sm:inline", link)}>Preview</Link>
+                  <Button variant="primary" disabled={actions.busy || !approvable(p).length} onClick={() => actions.approve(approvable(p))} aria-label={`Approve ${p.title}`}>Approve</Button>
+                </li>
+              ))}
+            </ul>}
+        {actions.error && <p role="alert" className="text-meta text-crit">{actions.error}</p>}
+        {waiting.length > 0 && <Link href="/approval" className={cn(link, "mt-auto self-start")}>Review {waiting.length} {waiting.length === 1 ? "post" : "posts"}</Link>}
+      </Card>
 
-            {!d && !error ? (
-                <div role="status" aria-label="Loading" className="grid grid-cols-2 gap-4 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-32 rounded-2xl" />)}</div>
-            ) : d && (
-                <>
-                    {/* Production status */}
-                    <div className={`${card} mb-6 flex flex-col gap-4 p-5 sm:flex-row sm:items-center`}>
-                        <span className={`flex h-11 w-11 flex-none items-center justify-center rounded-xl ${p?.running ? "bg-primary/20 text-violet-300" : "bg-white/5 text-slate-300"}`}>
-                            {p?.running ? <Loader2 className="h-5 w-5 animate-spin" /> : <Moon className="h-5 w-5" />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                            <p className="font-semibold text-white">
-                                {p?.running ? `Producing: ${p.current_job?.title ?? "job"} (${p.current_job?.status})`
-                                    : p?.queued ? `${p.queued} job${p.queued === 1 ? "" : "s"} queued`
-                                    : "Production idle"}
-                            </p>
-                            <p className="text-sm text-slate-400">
-                                {p?.enabled ? <>Next run <span className="text-slate-200">{fmtDate(p.next_run_at)}</span></> : "Nightly production is turned off"}
-                                {p?.last_run && <> · Last run {fmtDate(p.last_run.started_at)} ({p.last_run.status})</>}
-                            </p>
-                        </div>
-                        <Link href="/production" className="inline-flex items-center gap-1 text-sm font-semibold text-violet-300 hover:text-white">Production <ArrowRight className="h-4 w-4" /></Link>
-                    </div>
+      <KpiTile icon="published" label="Published" value={by.total} unit={by.total === 1 ? "post" : "posts"} className="md:col-span-2">
+        {by.segments.length ? <SegmentedBar label="Published by brand" segments={by.segments} /> : <p className="text-meta text-muted">Nothing published yet.</p>}
+      </KpiTile>
 
-                    {/* Stats */}
-                    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                        <Stat label="Active channels" value={d.active_channels} icon={Tv} accent="bg-white/5 text-slate-300" href="/channels" />
-                        <Stat label="Total petals" value={d.total_clips} icon={Film} accent="bg-white/5 text-slate-300" href="/library" />
-                        <Stat label="Ready to publish" value={d.totals.ready} icon={Sparkles} accent="bg-violet-500/15 text-violet-300" href="/library?status=ready" />
-                        <Stat label="Awaiting review" value={d.totals.generated} icon={Clock} accent="bg-slate-500/15 text-slate-300" href="/library?status=generated" />
-                        <Stat label="Uploaded" value={d.totals.uploaded + d.totals.scheduled} icon={Send} accent="bg-sky-500/15 text-sky-300" href="/library?status=uploaded" />
-                        <Stat label="Published" value={d.totals.published} icon={CheckCircle2} accent="bg-emerald-500/15 text-emerald-300" href="/library?status=published" />
-                        <Stat label="Failed jobs" value={d.failed_jobs} icon={AlertTriangle} accent={d.failed_jobs ? "bg-rose-500/15 text-rose-300" : "bg-white/5 text-slate-400"} href="/production" />
-                        <Stat label="Queued jobs" value={p?.queued ?? 0} icon={Loader2} accent="bg-white/5 text-slate-300" href="/production" />
-                    </div>
+      <Card className="flex flex-col gap-2.5 p-4">
+        <div className="text-meta text-muted">Approval rate</div>
+        <div className="text-[30px] font-semibold leading-none tabular-nums">{rate.rate === null ? "No data" : `${Math.round(rate.rate * 100)}%`}</div>
+        <Meter label="Approval rate" value={rate.rate ?? 0} max={1} />
+        <div className="text-meta text-muted">{rate.approved} approved, {rate.pruned} pruned. Originals only.</div>
+      </Card>
 
-                    {/* Channel breakdown */}
-                    <h2 className="mb-3 mt-10 text-lg font-semibold text-white">Source channels</h2>
-                    {d.channels.length === 0 ? (
-                        <EmptyState icon={Users} title="No source channels yet" action={<Link href="/channels" className={btnPrimary}>Add a channel</Link>}>
-                            Petals are cut from the flowers of the creators you add.
-                        </EmptyState>
-                    ) : (
-                    <div className={`${card} overflow-x-auto`}>
-                        <table className="w-full min-w-[640px] text-sm">
-                            <thead>
-                                <tr className="border-b border-white/[0.06] text-left text-[11px] uppercase tracking-wider text-slate-500">
-                                    <th className="px-5 py-3 font-semibold">Channel</th>
-                                    {(["generated", "ready", "uploaded", "published"] as const).map((s) => (
-                                        <th key={s} className="px-3 py-3 text-right font-semibold">{STATUS_META[s].label}</th>
-                                    ))}
-                                    <th className="px-5 py-3 text-right font-semibold">Stock</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {d.channels.map((c) => {
-                                    const r = READINESS[readiness(c)];
-                                    return (
-                                        <tr key={c.id} className="border-b border-white/[0.04] last:border-0 hover:bg-white/[0.02]">
-                                            <td className="px-5 py-3">
-                                                <Link href={`/library?channel=${c.id}`} className="font-semibold text-white hover:underline">{c.name}</Link>
-                                                {!c.active && <Badge className="ml-2">Paused</Badge>}
-                                            </td>
-                                            {(["generated", "ready", "uploaded", "published"] as const).map((s) => (
-                                                <td key={s} className="px-3 py-3 text-right tabular-nums text-slate-200">{c.counts[s] ?? 0}</td>
-                                            ))}
-                                            <td className="px-5 py-3 text-right">
-                                                <Badge tone={r.tone}>{r.label}</Badge>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
-                    </div>
-                    )}
-                </>
-            )}
-        </div>
-    );
+      <Card className="flex items-center gap-4 p-4">
+        {dests && slots.capacity > 0
+          ? <ProgressRing value={slots.filled / slots.capacity} label="Slots filled this week" />
+          : <span aria-hidden className="flex h-16 w-16 items-center justify-center rounded-full bg-panel2 text-muted">{destErr ? "?" : "–"}</span>}
+        <div><div className="text-cardt">Slots this week</div><div className="text-meta text-muted">{dests ? slots.capacity > 0 ? `${slots.filled} of ${slots.capacity} filled. Originals only.` : "No open slots left." : destErr ? "Couldn't load accounts." : "Loading…"}</div></div>
+      </Card>
+
+      <Card className="flex flex-col gap-3 p-4 md:col-span-2">
+        <BarChart title="Content pipeline" unit="posts" onBarClick={(b) => router.push(`/content?tab=${BAR_TO_TAB[b.label]}`)}
+          data={[{ label: "Drafts", value: stages.draft }, { label: "Needs approval", value: stages.approval, highlight: stages.approval > 0 }, { label: "Scheduled", value: stages.scheduled }, { label: "Uploaded", value: stages.uploaded }, { label: "Published", value: stages.published }]} />
+        <p className="text-meta text-muted">Ideas aren&rsquo;t tracked yet, so they have no bar.</p>
+      </Card>
+
+      <Card className="flex flex-col gap-3 p-4">
+        <div className="text-cardt">Account health</div>
+        {health ? (
+          <>
+            <SegmentedBar label="Accounts by state" segments={[{ label: "Ready", value: health.ready, color: "var(--good)" }, { label: "Needs a fix", value: health.fix, color: "var(--crit)" }, { label: "Unknown", value: health.unknown, color: "var(--bar)" }]} />
+            {health.fix > 0 && <Link href="/legacy/channels?tab=upload" className={link}>Fix {health.fix} {health.fix === 1 ? "account" : "accounts"}</Link>}
+            {health.unknown > 0 && <p className="text-meta text-muted">Instagram tokens can&rsquo;t be checked from here.</p>}
+          </>
+        ) : <p className="text-meta text-muted">{destErr ? "Couldn't load accounts." : "Loading…"}</p>}
+      </Card>
+
+      <Card className="flex flex-col gap-3 p-4">
+        <div className="text-cardt">Suggested next</div>
+        {next.length === 0 ? <p className="text-body text-muted">Nothing needs you. Nice.</p> : (
+          <ul className="flex list-none flex-col gap-3 p-0">
+            {next.map((n) => <li key={n.text} className="flex flex-col gap-1"><span className="flex gap-2 text-body"><Icon name={n.icon} size={16} className="mt-0.5 flex-none text-muted" />{n.text}</span><Link href={n.href} className={cn(link, "ml-6")}>{n.cta}</Link></li>)}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
 }
