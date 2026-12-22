@@ -28,7 +28,7 @@ I'm on a mission to prove that powerful tools shouldn't cost money. OpenClip is 
 
 If OpenClip saves you time (or money on paid tools), please consider leaving a **star** on GitHub — it genuinely helps more people discover this project and motivates continued development.
 
-**[⭐ Star this repo](https://github.com/aionix/openclip)** — it takes 2 seconds and means a lot.
+**[⭐ Star this repo](https://github.com/aionixos/Openclip)** — it takes 2 seconds and means a lot.
 
 ---
 
@@ -195,7 +195,7 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** for setup, coding guidelines and the 
 No. OpenClip is 100% free and local.
 You only need an API key from your chosen LLM provider.
 All providers have free tiers:
-  Gemini 1.5 Flash → 1,500 requests/day free
+  Gemini 3.5 Flash → 1,500 requests/day free
   Ollama           → completely free, runs locally
   OpenAI/Anthropic → paid but cheap (~$0.01 per video)
 FFmpeg, yt-dlp, Python, Node — all free.
@@ -305,14 +305,12 @@ Check in this order:
 **Q7. How do I suggest a feature or report a bug?**
 ```
 Feature idea:
-  Go to GitHub → Discussions → Ideas
+  Go to GitHub → Issues → New Issue
   Describe what you want and why.
-  Upvote existing ideas you agree with.
 
 Bug report:
   Go to GitHub → Issues → New Issue
-  Choose "Bug Report" template
-  Fill in all fields including your terminal error.
+  Include what you did, what happened, and your terminal error.
 
 Want to build something yourself:
   Comment on the issue "I'll work on this"
