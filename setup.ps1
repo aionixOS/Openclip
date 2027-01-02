@@ -85,8 +85,10 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
 Write-Host -NoNewline "Checking FFmpeg... "
 $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
 if (-not $ffmpeg) {
-    $winget = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffmpeg.exe'
-    if (Test-Path $winget) { $ffmpeg = $winget }
+    $wingetPattern = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Gyan.FFmpeg*\ffmpeg-*\bin\ffmpeg.exe'
+    $ffmpeg = Get-Item -Path $wingetPattern -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
 }
 if ($ffmpeg) {
     Write-Ok ""

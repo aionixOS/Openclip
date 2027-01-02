@@ -33,8 +33,12 @@ if ($missing.Count -gt 0) {
 # ------------------------------------------
 # Warn about missing tools (non-fatal)
 # ------------------------------------------
-$wingetFfmpeg = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffmpeg.exe'
-if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -and -not (Test-Path $wingetFfmpeg)) {
+$localFfmpeg = Join-Path $PSScriptRoot 'backend\bin\ffmpeg\ffmpeg.exe'
+$wingetPattern = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Gyan.FFmpeg*\ffmpeg-*\bin\ffmpeg.exe'
+$wingetFfmpeg = Get-Item -Path $wingetPattern -ErrorAction SilentlyContinue |
+    Sort-Object FullName -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
+if (-not (Test-Path $localFfmpeg) -and -not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -and -not $wingetFfmpeg) {
     Write-Host "Warning: ffmpeg not found. Video processing will fail." -ForegroundColor Yellow
     Write-Host "  Install: winget install Gyan.FFmpeg"
     Write-Host ""

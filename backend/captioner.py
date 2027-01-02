@@ -284,12 +284,47 @@ def _add_word_timing(groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     return groups
 
+def _escape_ass_text(text: str) -> str:
+    """Escape characters that libass interprets as override tags or control sequences."""
+    text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    # Insert a word joiner after backslashes so literal \N, \n, \h sequences
+    # aren't interpreted as ASS breaks/spaces (libass does not unescape \\).
+    text = text.replace("\\", "\\\u2060")
+    return text.replace("{", "\\{").replace("}", "\\}")
+
+
+def _compute_dialogue_end(
+    group: Dict[str, Any],
+    groups: List[Dict[str, Any]],
+    g_idx: int,
+    i: int,
+    start_time: float,
+) -> float:
+    """Return a strictly positive dialogue end timestamp without overlapping the next word."""
+    if i + 1 < len(group['words']):
+        end_time = float(group['words'][i + 1]['start'])
+    else:
+        end_time = float(group['end'])
+        if g_idx + 1 < len(groups):
+            next_words: list = groups[g_idx + 1].get('words', [])
+            if next_words:
+                end_time = min(end_time, float(next_words[0]['start']))
+        # Force remove caption shortly after the last word is spoken (max 0.6s delay)
+        end_time = min(end_time, start_time + 0.6)
+
+    # Guard against overlapping or out-of-order word timings producing end <= start
+    if end_time <= start_time:
+        end_time = start_time + 0.05
+    return end_time
+
+
 def _write_ass_file(ass_path: str, groups: List[Dict[str, Any]], style: Dict[str, Any]) -> None:
     def seconds_to_ass(t: float) -> str:
-        h = int(t // 3600)
-        m = int((t % 3600) // 60)
-        s = t % 60
-        return f"{h}:{m:02d}:{s:05.2f}"
+        total_cs = max(0, int(round(float(t) * 100)))
+        h, rem = divmod(total_cs, 360000)
+        m, rem = divmod(rem, 6000)
+        s, cs = divmod(rem, 100)
+        return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
     primary = style['primary_color']
     outline = style['outline_color']
@@ -328,26 +363,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # Build up words one by one
             shown_words = []
             for i, word_data in enumerate(group['words']):
-                shown_words.append(word_data['word'])
+                shown_words.append(_escape_ass_text(str(word_data['word'])))
                 display_text = " ".join(shown_words)
-                start_time = float(word_data['start'])
+                start_time = max(0.0, float(word_data['start']))
                 start_ts = seconds_to_ass(start_time)
-                
-                # End timestamp is either the start of the next word, or the group's end if it's the last word
-                if i + 1 < len(group['words']):
-                    end_time = float(group['words'][i+1]['start'])
-                else:
-                    # Last word in the group. Look ahead to next group to prevent overlap.
-                    end_time = float(group['end'])
-                    if g_idx + 1 < len(groups):
-                        next_words: list = groups[g_idx+1].get('words', [])
-                        if next_words:
-                            end_time = min(end_time, float(next_words[0]['start']))
-                    # Force remove caption shortly after the last word is spoken (max 0.6s delay)
-                    end_time = min(end_time, start_time + 0.6)
-                    
-                end_ts = seconds_to_ass(end_time)
-                
+                end_ts = seconds_to_ass(_compute_dialogue_end(group, groups, g_idx, i, start_time))
+
                 # Center position
                 text = f"{{\\pos(540,1500)}}{display_text}"
                 lines.append(
@@ -357,24 +378,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         elif animation == 'highlight':
             # Show full group, highlight current word
-            words = [w['word'] for w in group['words']]
+            words = [_escape_ass_text(str(w['word'])) for w in group['words']]
             for i, word_data in enumerate(group['words']):
-                start_time = float(word_data['start'])
+                start_time = max(0.0, float(word_data['start']))
                 start_ts = seconds_to_ass(start_time)
-                
-                if i + 1 < len(group['words']):
-                    end_time = float(group['words'][i+1]['start'])
-                else:
-                    end_time = float(group['end'])
-                    if g_idx + 1 < len(groups):
-                        next_words: list = groups[g_idx+1].get('words', [])
-                        if next_words:
-                            end_time = min(end_time, float(next_words[0]['start']))
-                    # Force remove caption shortly after the last word is spoken (max 0.6s delay)
-                    end_time = min(end_time, start_time + 0.6)
-                    
-                end_ts = seconds_to_ass(end_time)
-                
+                end_ts = seconds_to_ass(_compute_dialogue_end(group, groups, g_idx, i, start_time))
+
                 # Build colored text
                 colored_parts: list[str] = []
                 for j, w in enumerate(words):
@@ -396,23 +405,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         elif animation == 'one_word':
             # Show each word ALONE (not building up)
             for i, word_data in enumerate(group['words']):
-                word_text = word_data['word'].upper()
-                start_time = float(word_data['start'])
+                word_text = _escape_ass_text(str(word_data['word']).upper())
+                start_time = max(0.0, float(word_data['start']))
                 start_ts = seconds_to_ass(start_time)
+                end_ts = seconds_to_ass(_compute_dialogue_end(group, groups, g_idx, i, start_time))
 
-                # End at start of next word, or clamp at group end
-                if i + 1 < len(group['words']):
-                    end_time = float(group['words'][i + 1]['start'])
-                else:
-                    end_time = float(group['end'])
-                    if g_idx + 1 < len(groups):
-                        next_words: list = groups[g_idx + 1].get('words', [])
-                        if next_words:
-                            end_time = min(end_time, float(next_words[0]['start']))
-                    # Force remove shortly after last word (max 0.6s)
-                    end_time = min(end_time, start_time + 0.6)
-
-                end_ts = seconds_to_ass(end_time)
                 text = f"{{\\pos(540,1500)\\fscx105\\fscy105}}{word_text}"
                 lines.append(
                     f"Dialogue: 0,{start_ts},{end_ts},"
@@ -463,13 +460,18 @@ async def burn_captions(video_path: str, full_transcript: List[Dict[str, Any]], 
     if style['animation'] in ['word_by_word', 'highlight', 'one_word']:
         caption_groups = _add_word_timing(caption_groups)
 
-    # Step 4 — Build ASS file
+    # Step 4 & 5 — Build ASS file and burn with FFmpeg (always clean up temp files)
     ass_path = video_path + ".ass"
-    _write_ass_file(ass_path, caption_groups, style)
-
-    # Step 5 — Burn with FFmpeg
-    output_path = video_path.replace('.mp4', '_captioned.mp4')
-    await _burn_ass_to_video(video_path, ass_path, output_path)
-
-    os.remove(ass_path)
+    stem, ext = os.path.splitext(video_path)
+    output_path = f"{stem}_captioned{ext}"
+    try:
+        _write_ass_file(ass_path, caption_groups, style)
+        await _burn_ass_to_video(video_path, ass_path, output_path)
+    except Exception:
+        if os.path.exists(output_path):
+            os.remove(output_path)
+        raise
+    finally:
+        if os.path.exists(ass_path):
+            os.remove(ass_path)
     return output_path

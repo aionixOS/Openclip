@@ -207,7 +207,10 @@ class ClipResponse(BaseModel):
     captioned: bool
     title: Optional[str] = None
     reason: Optional[str] = None
+    viral_score: Optional[int] = None
+    face_count: Optional[int] = None
     layout_mode: Optional[str] = None
+    caption_style: Optional[str] = None
     needs_user_confirm: bool = False
     hashtags: list[str] = []
     tags: list[str] = []
