@@ -361,7 +361,7 @@ async def _reframe_dynamic_zoom(
     with open(cmd_file, 'w') as f:
         f.write('\n'.join(lines))
 
-    filter_cmd_file = cmd_file.replace('\\', '/')
+    filter_cmd_file = cmd_file.replace('\\', '/').replace(':', '\\:')
 
     # Step 7: Apply sendcmd with FFmpeg padding output logic to 1080x1920
     filter_cx = (
